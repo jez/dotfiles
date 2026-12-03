@@ -14,8 +14,8 @@ Usage:
   herdr-core-tmux attach <address>
   herdr-core-tmux status [--watch]
   herdr-core-tmux pick
-  herdr-core-tmux new window
-  herdr-core-tmux new split [<split-window args>...]
+  herdr-core-tmux new window [--on <machine> | --pick-machine]
+  herdr-core-tmux new split [--on <machine> | --pick-machine] [<split-window args>...]
   herdr-core-tmux seen
   herdr-core-tmux unread
 
@@ -26,8 +26,10 @@ Commands:
             terminals. With --watch, keep updating on every hc event (one
             watcher per tmux server).
   pick      Fuzzy-pick a terminal and switch to its pane (or open one).
-  new       Start a new hc shell on the machine and in the folder of the
-            active pane's terminal, in a new window or a split.
+  new       Start a new hc shell in a new window or a split: on the machine
+            and in the folder of the active pane's terminal, or with --on in
+            the home folder of <machine>. --pick-machine fuzzy-picks one from
+            \`hc machine ls\`.
   seen      Mark the active pane's finished turn as looked at.
   unread    Mark it as not looked at.
 
@@ -320,16 +322,35 @@ pick() {
 }
 
 new_here() {
-  local mode=$1 addr machine='' cwd new
+  local mode=$1 addr machine='' cwd='' new
   shift
 
-  addr=$(active_address)
-  if [[ -n $addr ]]; then
-    machine=$(machine_of "$addr")
-    cwd=$(hc get "$addr" | jq --raw-output '.cwd // empty')
-  else
-    cwd=$(tmux display-message -p '#{pane_current_path}')
-  fi
+  case ${1:-} in
+    --on)
+      if [[ $# -lt 2 ]]; then
+        usage >&2
+        exit 1
+      fi
+      machine=$2
+      shift 2
+      ;;
+    --pick-machine)
+      shift
+      machine=$(pick_machine) || return 0
+      if [[ -z $machine ]]; then
+        cwd=$HOME
+      fi
+      ;;
+    *)
+      addr=$(active_address)
+      if [[ -n $addr ]]; then
+        machine=$(machine_of "$addr")
+        cwd=$(hc get "$addr" | jq --raw-output '.cwd // empty')
+      else
+        cwd=$(tmux display-message -p '#{pane_current_path}')
+      fi
+      ;;
+  esac
 
   new=$(run_bg "$machine" "$cwd" '')
   if [[ $mode == split ]]; then
@@ -337,6 +358,18 @@ new_here() {
   else
     tmux new-window "$(attach_command "$new")"
   fi
+}
+
+# Fuzzy-pick a machine from `hc machine ls`, or this one; prints its name
+# (nothing for this one). Fails when nothing was picked.
+pick_machine() {
+  local picked
+  picked=$({
+    printf '\t(this machine)\n'
+    hc machine ls --json | jq --raw-output '.machines[] | "\(.name)\t\(.name)"'
+  } | fzf --delimiter='\t' --with-nth=2 --no-sort --reverse --prompt='machine> ') || return 1
+  # "<name>\t<shown as>" -> "<name>"
+  echo "${picked%%$'\t'*}"
 }
 
 seen() {
