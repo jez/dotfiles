@@ -215,13 +215,13 @@
 		<key>Alpha Component</key>
 		<real>1</real>
 		<key>Blue Component</key>
-		<real>0.8640596866607666</real>
+		<real>0.8901960784313725</real>
 		<key>Color Space</key>
-		<string>Calibrated</string>
+		<string>sRGB</string>
 		<key>Green Component</key>
-		<real>0.95794379711151123</real>
+		<real>0.9647058823529412</real>
 		<key>Red Component</key>
-		<real>0.98943412303924561</real>
+		<real>0.9921568627450981</real>
 	</dict>
 	<key>Badge Color</key>
 	<dict>
