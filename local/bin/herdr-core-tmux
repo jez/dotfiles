@@ -1,0 +1,406 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+# ----- helper functions ------------------------------------------------------
+
+usage() {
+  cat <<EOF
+
+herdr-core-tmux: Show herdr-core (hc) terminals in tmux panes, with each
+agent's status, across every machine this hc knows (\`hc machine ls\`).
+
+Usage:
+  herdr-core-tmux attach <address>
+  herdr-core-tmux status [--watch]
+  herdr-core-tmux pick
+  herdr-core-tmux new window
+  herdr-core-tmux new split [<split-window args>...]
+  herdr-core-tmux seen
+  herdr-core-tmux unread
+
+Commands:
+  attach    Show the terminal at <address> in this pane. Reattaches when the
+            viewer drops, and offers to rerun the command once it exits.
+  status    Update the status line and the names of windows that show hc
+            terminals. With --watch, keep updating on every hc event (one
+            watcher per tmux server).
+  pick      Fuzzy-pick a terminal and switch to its pane (or open one).
+  new       Start a new hc shell on the machine and in the folder of the
+            active pane's terminal, in a new window or a split.
+  seen      Mark the active pane's finished turn as looked at.
+  unread    Mark it as not looked at.
+
+Status:
+  ● blocked (needs you)
+  ✗ error
+  ✓ done (finished a turn, not yet looked at)
+  ◐ working
+  ○ idle
+
+Done turns become idle once their pane has been focused.
+
+EOF
+}
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core-tmux
+self=$0
+
+# Each attach pane carries its terminal's address in the @hc_addr pane option.
+# That's how everything else finds hc panes.
+active_address() {
+  tmux display-message -p '#{@hc_addr}'
+}
+
+# Addresses on other machines look like `<machine>/t3`; local ones like `t3`.
+machine_of() {
+  # <machine>/t3 -> <machine>; t3 -> (nothing)
+  if [[ $1 == */* ]]; then
+    echo "${1%%/*}"
+  fi
+}
+
+attach_command() {
+  printf '%q attach %q' "$self" "$1"
+}
+
+# Start a command (a shell when there's none) in the background, and print
+# its address.
+#
+#   run_bg <machine> <cwd> <name> [-- <command>...]
+run_bg() {
+  local machine=$1 cwd=$2 name=$3 run=(hc run --bg --keep) addr
+  shift 3
+  if [[ -n $machine ]]; then
+    run+=(--on "$machine")
+  fi
+  if [[ -n $name ]]; then
+    run+=(--name "$name")
+  fi
+  if [[ -n $cwd ]]; then
+    run+=(--cwd "$cwd")
+  fi
+  addr=$("${run[@]}" "$@" | jq --raw-output '.address')
+  # `hc run --on` prints the address relative to that machine: t3 -> <machine>/t3
+  if [[ -n $machine && $addr != */* ]]; then
+    addr=$machine/$addr
+  fi
+  echo "$addr"
+}
+
+# The turn number of each terminal when it was last looked at, like
+# {"<machine>/t3": 12, "t4": 3}.
+seen_json() {
+  cat "$state/seen.json" 2> /dev/null || echo '{}'
+}
+
+#   update_seen <jq filter> [<jq args>...]
+update_seen() {
+  local filter=$1 json
+  shift
+  mkdir -p "$state"
+  json=$(seen_json | jq "$@" "$filter")
+  printf '%s\n' "$json" > "$state/seen.json"
+}
+
+# Every terminal that reports a status (i.e., agents) as tab-separated rows:
+#
+#     status, name, address, folder.
+#
+# A done turn that has been looked at counts as idle.
+# Those that need action are sorted earlier.
+rows() {
+  hc ls --json | jq --raw-output --argjson seen "$(seen_json)" '
+    def status:
+      if .status == "done" and (.turn // 0) <= ($seen[.address] // -1)
+      then "idle"
+      else .status
+      end;
+    def rank:
+      {"blocked": 0, "error": 1, "done": 2, "working": 3, "idle": 4}[status] // 5;
+
+    .terminals
+    | map(select(.status != null) | . + {status: status})
+    | sort_by(rank)
+    | .[]
+    # The folder is the last part of the cwd: /pay/src/mint -> mint
+    | [.status, (.name // .address), .address, (.cwd // "" | sub(".*/"; ""))]
+    | @tsv'
+}
+
+glyph() {
+  case $1 in
+    blocked) printf '●' ;;
+    error)   printf '✗' ;;
+    done)    printf '✓' ;;
+    working) printf '◐' ;;
+    idle)    printf '○' ;;
+    *)       printf '?' ;; # a status word hc doesn't define
+  esac
+}
+
+color() {
+  case $1 in
+    blocked) printf '#[fg=red,bold]'   ;;
+    error)   printf '#[fg=red]'        ;;
+    done)    printf '#[fg=green,bold]' ;;
+    working) printf '#[fg=yellow]'     ;;
+  esac
+}
+
+# ----- commands --------------------------------------------------------------
+
+status_once() {
+  local table status name addr _folder status_line='' labels=''
+  table=$(rows)
+  while IFS=$'\t' read -r status name addr _folder; do
+    if [[ -z $addr ]]; then
+      continue
+    fi
+    status_line+="$(color "$status")$(glyph "$status")#[default] $name  "
+    labels+="$addr"$'\t'"$(glyph "$status") $name"$'\n'
+  done <<< "$table"
+
+  tmux set-option -g @hc_status "$status_line"
+
+  # Name each window that shows hc terminals after them, like "◐ foo ○ bar".
+  # The first input is the labels ("<address>\t<label>"), the second is every
+  # pane ("<window>\t<address>"), which tmux lists window by window.
+  local window label
+  tmux list-panes -a -F '#{window_id}	#{@hc_addr}' |
+    awk -F'\t' '
+      NR == FNR {
+        label[$1] = $2
+        next
+      }
+      !($2 in label) {
+        next
+      }
+      $1 != window {
+        if (window != "") {
+          print window "\t" name
+        }
+        window = $1
+        name = label[$2]
+        next
+      }
+      {
+        name = name " " label[$2]
+      }
+      END {
+        if (window != "") {
+          print window "\t" name
+        }
+      }
+    ' <(printf '%s' "$labels") - |
+    while IFS=$'\t' read -r window label; do
+      tmux rename-window -t "$window" "$label"
+    done
+
+  tmux refresh-client -S 2> /dev/null || true
+}
+
+# Global, not local: referenced by an EXIT trap
+watch_lock=
+
+status_watch() {
+  # One watcher per tmux server, ending when its server does.
+  # $TMUX: /tmp/tmux-1000/default,4321,0 -> 4321,0 -> 4321
+  local server_pid
+  server_pid=${TMUX#*,}
+  server_pid=${server_pid%%,*}
+
+  watch_lock="${TMPDIR:-/tmp}/herdr-core-tmux.$server_pid"
+  if ! mkdir "$watch_lock" 2> /dev/null; then
+    # Another watcher holds the lock. If it's still alive (signal 0 only
+    # checks), leave it be; otherwise take over its stale lock.
+    if kill -0 "$(cat "$watch_lock/pid" 2> /dev/null)" 2> /dev/null; then
+      exit 0
+    fi
+    rm -rf "$watch_lock"
+    mkdir "$watch_lock"
+  fi
+  echo $$ > "$watch_lock/pid"
+  trap 'rm -rf "$watch_lock"' EXIT
+
+  tmux set-option -g status 2
+  tmux set-option -g 'status-format[1]' '#[align=left] #{E:@hc_status}'
+  status_once || true
+
+  # Redraw on every hc event, and every 2 s for seen changes and for machines
+  # that come back.
+  {
+    hc events &
+    events=$!
+    # Stop hc events too once the reader below is gone. This runs in the
+    # pipeline's subshell, so it doesn't replace the lock cleanup above.
+    trap 'kill "$events" 2> /dev/null' EXIT
+    trap '' PIPE
+    while sleep 2; do
+      echo tick || break
+    done
+  } 2> /dev/null |
+    while read -r _; do
+      kill -0 "$server_pid" 2> /dev/null || exit 0
+      status_once || true
+    done
+}
+
+attach() {
+  local addr=$1 info outcome name cwd argv=() word key
+  tmux set-option -p -t "$TMUX_PANE" @hc_addr "$addr"
+
+  while true; do
+    hc attach "$addr" || true
+
+    # A viewer that drops mid-screen can leave mouse modes and the alternate screen on.
+    printf '\e[?1000l\e[?1002l\e[?1003l\e[?1006l\e[?1049l'
+    stty sane 2> /dev/null || true
+
+    info=$(hc get "$addr" 2> /dev/null || echo '{}')
+    outcome=$(jq --raw-output '.state // "gone"' <<< "$info")
+    if [[ $outcome == live ]]; then
+      echo "[detached from $addr; reattaching in 2 s, ctrl-c to stop]"
+      sleep 2
+      continue
+    fi
+    break
+  done
+
+  name=$(jq --raw-output '.name // empty' <<< "$info")
+  cwd=$(jq --raw-output '.cwd // empty' <<< "$info")
+  while IFS= read -r word; do
+    argv+=("$word")
+  done < <(jq --raw-output '.argv // [] | .[]' <<< "$info")
+  echo "[$addr ${name:+($name) }$outcome, exit $(jq --raw-output '.exit_code // "?"' <<< "$info")]"
+
+  if [[ ${#argv[@]} -gt 0 ]]; then
+    read -r -n1 -p "r: run ${argv[*]} again here; any other key: close this pane " key || key=
+    echo
+    if [[ $key == r ]]; then
+      # The name is still taken by the finished terminal.
+      if [[ -n $name ]]; then
+        hc rm "$addr" > /dev/null 2>&1 || true
+      fi
+      exec "$self" attach "$(run_bg "$(machine_of "$addr")" "$cwd" "$name" -- "${argv[@]}")"
+    fi
+  fi
+
+  tmux set-option -p -u -t "$TMUX_PANE" @hc_addr
+}
+
+pick() {
+  local picked addr pane
+  # Show status, name and folder; keep the address first for after the pick.
+  picked=$(rows |
+    awk -F'\t' -v OFS='\t' '{ print $3, $1, $2, $4 }' |
+    fzf --delimiter='\t' --with-nth=2.. --no-sort --reverse --prompt='agent> ') || exit 0
+  # "<address>\t<status>\t..." -> "<address>"
+  addr=${picked%%$'\t'*}
+
+  pane=$(tmux list-panes -a -F '#{pane_id} #{@hc_addr}' | awk -v addr="$addr" '$2 == addr { print $1; exit }')
+  if [[ -n $pane ]]; then
+    tmux switch-client -t "$pane" \; select-window -t "$pane" \; select-pane -t "$pane"
+  else
+    tmux new-window "$(attach_command "$addr")"
+  fi
+}
+
+new_here() {
+  local mode=$1 addr machine='' cwd new
+  shift
+
+  addr=$(active_address)
+  if [[ -n $addr ]]; then
+    machine=$(machine_of "$addr")
+    cwd=$(hc get "$addr" | jq --raw-output '.cwd // empty')
+  else
+    cwd=$(tmux display-message -p '#{pane_current_path}')
+  fi
+
+  new=$(run_bg "$machine" "$cwd" '')
+  if [[ $mode == split ]]; then
+    tmux split-window "$@" "$(attach_command "$new")"
+  else
+    tmux new-window "$(attach_command "$new")"
+  fi
+}
+
+seen() {
+  local addr turn
+  addr=$(active_address)
+  if [[ -z $addr ]]; then
+    return
+  fi
+  turn=$(hc get "$addr" | jq --raw-output '.turn // 0')
+  # shellcheck disable=SC2016 # $addr and $turn are jq variables
+  update_seen '.[$addr] = $turn' --arg addr "$addr" --argjson turn "$turn"
+  status_once
+}
+
+unread() {
+  local addr
+  addr=$(active_address)
+  if [[ -n $addr ]]; then
+    # shellcheck disable=SC2016 # $addr is a jq variable
+    update_seen 'del(.[$addr])' --arg addr "$addr"
+  fi
+  tmux display-message "marked ${addr:-nothing} unread"
+  status_once
+}
+
+# ----- env setup -------------------------------------------------------------
+
+for tool in hc jq tmux; do
+  if ! command -v "$tool" > /dev/null; then
+    echo "herdr-core-tmux: This script requires $tool" >&2
+    exit 1
+  fi
+done
+
+# ----- main ------------------------------------------------------------------
+
+case ${1:-} in
+  attach)
+    if [[ $# -ne 2 ]]; then
+      usage >&2
+      exit 1
+    fi
+    attach "$2"
+    ;;
+  status)
+    if [[ $# -gt 2 || ( $# -eq 2 && $2 != --watch ) ]]; then
+      usage >&2
+      exit 1
+    fi
+    if [[ ${2:-} == --watch ]]; then
+      status_watch
+    else
+      status_once
+    fi
+    ;;
+  pick)
+    pick
+    ;;
+  new)
+    if [[ ${2:-} != window && ${2:-} != split ]]; then
+      usage >&2
+      exit 1
+    fi
+    shift
+    new_here "$@"
+    ;;
+  seen)
+    seen
+    ;;
+  unread)
+    unread
+    ;;
+  -h|--help)
+    usage
+    ;;
+  *)
+    usage >&2
+    exit 1
+    ;;
+esac
