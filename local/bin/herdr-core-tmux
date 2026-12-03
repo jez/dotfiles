@@ -257,14 +257,27 @@ attach() {
     printf '\e[?1000l\e[?1002l\e[?1003l\e[?1006l\e[?1049l'
     stty sane 2> /dev/null || true
 
-    info=$(hc get "$addr" 2> /dev/null || echo '{}')
-    outcome=$(jq --raw-output '.state // "gone"' <<< "$info")
-    if [[ $outcome == live ]]; then
-      echo "[detached from $addr; reattaching in 2 s, ctrl-c to stop]"
-      sleep 2
-      continue
-    fi
-    break
+    # hc reports errors as JSON on stderr.
+    info=$(hc get "$addr" 2>&1) || true
+    case $(jq --raw-output '.state // .error.kind // "unknown"' <<< "$info") in
+      live)
+        echo "[detached from $addr; reattaching in 2 s, ctrl-c to stop]"
+        ;;
+      not_found | machine_unknown)
+        outcome=gone
+        break
+        ;;
+      finished)
+        outcome=finished
+        break
+        ;;
+      *)
+        # Most likely the machine is unreachable for now (the laptop slept,
+        # the box is rebooting): keep trying.
+        echo "[can't reach $addr; retrying in 2 s, ctrl-c to stop]"
+        ;;
+    esac
+    sleep 2
   done
 
   name=$(jq --raw-output '.name // empty' <<< "$info")
