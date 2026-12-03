@@ -80,6 +80,11 @@ sudo defaults write /Library/Preferences/FeatureFlags/Domain/UIKit.plist emoji_e
 # Disable popup near cursor showing Input Source (A, あ), etc.
 defaults write kCFPreferencesAnyApplication TSMLanguageIndicatorEnabled 0
 
+# Herdr's macOS font smoothing makes Iosevka Fixed Regular (font_weight 400)
+# look heavier than Ghostty. Disable it for Herdr only, then restart Herdr.
+# https://github.com/herdrdev/herdr-app/issues/414
+defaults write dev.herdr.app AppleFontSmoothing -int 0
+
 osascript <<EOF
 tell application "System Events"
     make login item at end with properties { path: "/Applications/Amethyst.app" }
