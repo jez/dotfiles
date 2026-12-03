@@ -208,3 +208,9 @@
 [submodule "vim/bundle/vim-eunuch"]
 	path = vim/bundle/vim-eunuch
 	url = git@github.com:tpope/vim-eunuch.git
+[submodule "config/tmux/vendor/tmux-resurrect"]
+	path = config/tmux/vendor/tmux-resurrect
+	url = https://github.com/tmux-plugins/tmux-resurrect.git
+[submodule "config/tmux/vendor/tmux-continuum"]
+	path = config/tmux/vendor/tmux-continuum
+	url = https://github.com/tmux-plugins/tmux-continuum.git
