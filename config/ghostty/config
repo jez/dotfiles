@@ -7,6 +7,10 @@ font-family = Iosevka Fixed
 font-size = 14
 font-style = Regular
 font-style-italic = Italic
+# Match iTerm2's thinner, lower underlines with Iosevka Fixed at 14 on Retina.
+# For breaks around descenders ("skip ink"), track https://github.com/ghostty-org/ghostty/issues/2061.
+adjust-underline-position = 4
+adjust-underline-thickness = -1
 # Bold text uses the font's bold faces (no font-style-bold or
 # font-style-bold-italic overrides), and keeps its color: bold-color is
 # unset, so Ghostty doesn't switch bold text to the bright palette colors.
