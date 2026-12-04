@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+# This is a session-start hook for Claude Code and Codex, so that hc can bring
+# their conversations back after a reboot. Register it in
+# ~/.claude/settings.json and ~/.codex/hooks.json; see multimux's user guide.
+#
+# It uses the Program Resume Protocol:
+# <https://www.superlogical.com/rex/docs/build/program-resume>
+#
+# It reports either `claude --resume <id>` or `codex resume <id>` to the
+# terminal with OSC 7577.
+#
+# hc keeps the last command announced in a terminal started with `hc run --keep`
+# and reruns it in the same folder when it brings the terminal back.
+#
+# If the agent exits normally, hc forgets the command.
+#
+# Outside hc terminals (no $OSC7577_TOKEN) it does nothing. It finds the
+# agent through /proc, so it needs Linux.
+
+# ----- helper functions ------------------------------------------------------
+
+usage() {
+  cat <<EOF
+
+resume-hook: Tell herdr-core (hc) how to resume this Claude Code or Codex
+conversation if its terminal is lost (a reboot, an overnight suspension, a
+crash).
+
+Usage:
+  resume-hook claude|codex
+
+EOF
+}
+
+# The agent's own process: the nearest ancestor whose name starts with the
+# agent's. (A wrapper might run it as, say, claude-unwrapped, which /proc cuts
+# to 15 characters: claude-unwrappe.)
+agent_pid() {
+  local agent=$1 pid=$PPID stat
+  while [[ $pid -gt 1 ]]; do
+    if [[ $(< "/proc/$pid/comm") == "$agent"* ]]; then
+      echo "$pid"
+      return
+    fi
+    # /proc/<pid>/stat: "<pid> (<name>) <state> <parent pid> ..."
+    #   -> "<state> <parent pid> ..." -> <parent pid>
+    # (Strip through the last ") " first: the name may contain spaces.)
+    stat=$(< "/proc/$pid/stat")
+    stat=${stat##*) }
+    read -r _ pid _ <<< "$stat"
+  done
+  return 1
+}
+
+b64() {
+  printf '%s' "$1" | base64 --wrap=0
+}
+
+# Print an OSC 7577 announcement that <pid> can be resumed in <cwd> by running
+# <command>:
+#
+#   ESC ] 7577 ; <body>:mac=<mac> ESC \
+#
+#   body: pid=<pid>:time=<unix seconds>:argv=<base64>,<base64>,...:cwd=<base64>
+#   mac:  hex sha256 of "<body>:$OSC7577_TOKEN"
+#
+# hc accepts it only within 60 s of <time>, and only for a live process in the
+# terminal that the token belongs to.
+#
+#   osc7577 <pid> <cwd> <command>...
+osc7577() {
+  local pid=$1 cwd=$2 body word mac
+  shift 2
+  body="pid=$pid:time=$(date +%s):argv="
+  for word in "$@"; do
+    body+="$(b64 "$word"),"
+  done
+  # Drop the trailing comma: argv=a,b, -> argv=a,b
+  body="${body%,}:cwd=$(b64 "$cwd")"
+  # sha256sum: "<hex>  -" -> <hex>
+  read -r mac _ < <(printf '%s:%s' "$body" "$OSC7577_TOKEN" | sha256sum)
+  # shellcheck disable=SC1003 # printf turns \\ into the \ of ESC \
+  printf '\e]7577;%s:mac=%s\e\\' "$body" "$mac"
+}
+
+# ----- main ------------------------------------------------------------------
+
+case ${1:-} in
+  claude|codex)
+    agent=$1
+    ;;
+  -h|--help)
+    usage
+    exit
+    ;;
+  *)
+    usage >&2
+    exit 1
+    ;;
+esac
+
+# Not in an hc terminal: nobody to tell.
+if [[ -z ${OSC7577_TOKEN:-} ]]; then
+  exit 0
+fi
+
+# stdin: {"session_id": "<id>", ...}
+id=$(jq --raw-output '.session_id // empty')
+if [[ -z $id ]]; then
+  exit 0
+fi
+
+if ! pid=$(agent_pid "$agent"); then
+  exit 0
+fi
+
+case $agent in
+  claude)
+    resume=(claude --resume "$id")
+    ;;
+  codex)
+    resume=(codex resume "$id")
+    ;;
+esac
+
+# Hooks run without a controlling terminal, so there's no /dev/tty: write to
+# the agent's own terminal instead. That's its stdout, /proc/<pid>/fd/1 ->
+# /dev/pts/3, unless it's headless (`claude -p > out.json`): then there's no
+# terminal to resume, and the announcement would end up in its output.
+tty=$(readlink "/proc/$pid/fd/1")
+if [[ $tty != /dev/pts/* ]]; then
+  exit 0
+fi
+osc7577 "$pid" "$(readlink "/proc/$pid/cwd")" "${resume[@]}" > "$tty"
