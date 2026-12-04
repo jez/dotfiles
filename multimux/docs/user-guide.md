@@ -1,66 +1,105 @@
-# multimux: user guide
+# multimux: User guide
 
-Draft. How to use agent terminals across devboxes from tmux on the laptop. For how it works, see [the architecture overview](architecture.md).
+Draft. How to use agent terminals across machines from tmux on a laptop. For how it works, see [the architecture overview](architecture.md).
 
 ## Setup
 
-On every devbox, `pay dotfiles apply` installs hc, the boot unit and the resume hook. Once per box, start its hc server the same way a reboot would:
+### Each machine your agents run on
 
-```
-~/.local/bin/hc server stop; systemctl --user start herdr-core-start-at-boot.service
-```
+1. Install hc 0.1.23 or later.
+2. Start its server at boot. On Linux with systemd, a user unit like this one does it:
 
-Never start an hc server with `hc server start` from inside an agent's shell: it copies that shell's environment, including the agent's session variables, into every terminal.
+   ```ini
+   # ~/.config/systemd/user/hc-at-boot.service
+   [Unit]
+   Description=Start the herdr-core server so kept terminals come back
 
-On the laptop:
+   [Service]
+   Type=oneshot
+   ExecStart=%h/.local/bin/hc server status
 
-1. Pull the dotfiles and run `rcup`.
-2. Add each box once with `hc machine add jez-3`. `hc machine ls` should list them as connected.
-3. Run `multimux` to open its tmux server; run it again to reattach. `multimux open <name>` opens another one, `multimux-<name>`. Plain `tmux` is a separate server, unchanged.
+   [Install]
+   WantedBy=default.target
+   ```
 
-The first time a Codex session starts on a box, Codex asks you to trust the new session-start hook. Approve it once; the trust survives later applies.
+   Enable it with `systemctl --user enable hc-at-boot.service`. Use `hc server status`, not `hc server start`: it starts a stopped server with a clean login environment, where `start` copies the environment of whatever runs it.
 
-## Reading the status
+   If hc's server was already running before you added the unit, restart it through the unit once, so that it has the same environment it will have after a reboot: `hc server stop; systemctl --user start hc-at-boot.service`.
+3. If your login shell isn't the shell you work in, tell hc which one to start, in `~/.config/herdr-core/config.toml`:
 
-The second status line lists every agent on every box, those needing you first:
+   ```toml
+   shell = ["/usr/bin/zsh"]
+   ```
 
-| Mark | Color  | Meaning                                   |
-|------|--------|-------------------------------------------|
-| ●    | red    | blocked: it's waiting for you             |
-| ✗    | red    | error                                     |
-| ✓    | green  | done: finished a turn you haven't seen    |
-| ◐    | yellow | working                                   |
-| ○    | gray   | idle                                      |
+4. For agents to come back in the same conversation after a reboot, they need to announce how to resume (OSC 7577). Claude Code and Codex don't yet, so register [`hooks/resume-hook`](../hooks/resume-hook) as a session-start hook, which does it for them. It needs Linux and jq. In `~/.claude/settings.json`:
 
-A box that can't be reached shows as a red "unreachable" segment until it's back.
+   ```json
+   "hooks": {
+     "SessionStart": [
+       { "hooks": [{ "type": "command", "command": "/path/to/multimux/hooks/resume-hook claude" }] }
+     ]
+   }
+   ```
 
-Tabs that show hc terminals are named after them: the box's emoji, the window's most urgent mark, then each terminal's agent or program, like `🍞 ✓ claude, zsh`. The tab number takes the mark's color, so tabs that need you stand out.
+   And in `~/.codex/hooks.json`, the same with `codex` in place of `claude`. Codex asks you to trust a new hook once.
 
-A ✓ turns into ○ once you focus its pane. prefix u marks the focused one unread again.
+### The laptop
 
-## Keys
+1. Install hc and [multimux](../README.md#install). hc starts its own server the first time you use it, so the laptop doesn't need a boot unit.
+2. Add each machine once with `multimux machine add box1`, which runs `hc machine add` and takes the same arguments (any ssh destination works). `hc machine ls` should list them as connected. To show a short label in its tabs, such as an emoji or a number, add `--label 🍞` before the machine, or later run `multimux machine label box1 🍞`. Labels are kept on the laptop, in `~/.local/state/multimux/labels.json`, and needn't be unique.
+3. Run `multimux` to open a tmux server that shows these machines' terminals. Run it again to reattach. `multimux open <name>` opens another one, named `multimux-<name>`.
 
-| Keys                              | What it does                                                                  |
-|-----------------------------------|-------------------------------------------------------------------------------|
-| prefix a                          | Pick an agent (folder, status, box, title) and jump to it, or open it         |
-| prefix N                          | Pick a box and open a shell there, in its home folder                         |
-| prefix C                          | New shell window on this pane's box and folder (the laptop outside hc panes)  |
-| prefix % " > < ^ '                | Split as usual; in an hc pane, the new pane is a shell on the same box        |
-| prefix u                          | Mark the focused agent's turn unread                                          |
+Plain `tmux` invocations remain separate: only tmux servers named `multimux` or `multimux-<name>` are affected.
 
-prefix ' is a split to the right where this pane keeps 108 columns.
+## Commands and keys
+
+multimux binds no keys of its own. These are the commands to bind, with the keys `tmux/keys.conf` suggests:
+
+| Command                          | What it does                                                                     | Suggested key |
+|----------------------------------|----------------------------------------------------------------------------------|---------------|
+| `multimux pick`                  | Pick an agent (folder, status, box, title) and jump to it, or open it            | `prefix a`    |
+| `multimux new --pick-machine`    | Pick a machine and open a shell window there, in its home folder                 | `prefix N`    |
+| `multimux new`                   | New shell window on this pane's machine and folder (the laptop outside hc panes) | `prefix C`    |
+| `multimux unread`                | Mark the focused agent's turn unread                                             | `prefix u`    |
+| `multimux machine add`, `label`  | Add a machine to hc, or set the label its tabs show                              |               |
+
+Run `pick` and `new --pick-machine` in a popup (`display-popup -E`), since they need a terminal for fzf. `prefix C` replaces tmux's customize-mode; the other keys are unbound in plain tmux.
+
+Splits need no bindings of their own. In a pane that shows an hc terminal, any `split-window` (whatever key runs it, with whatever size and direction) starts the new pane as an hc shell on the same machine, in the folder that terminal is in now. Elsewhere, splits stay local. A split that names a command of its own (`split-window htop`) runs it locally as usual, so to get a laptop shell next to an hc pane, split with `split-window zsh`, say.
+
+Put your bindings in `~/.config/multimux/tmux.conf`, which loads only in multimux servers.
 
 ## Everyday things
 
-- **Start an agent on a box:** prefix N, pick the box, `cd` somewhere, run `claude`. It shows up on the agent line once it reports a status.
-- **Leave it:** close the pane or the tab, or detach from tmux. The agent keeps running on the box; prefix a brings it back.
+- **Start an agent on a machine:** pick the machine (prefix N), `cd` somewhere, run `claude`. It shows up on the agent line once it reports a status.
+- **Leave it:** close the pane or the tab, or detach from tmux. The agent keeps running on its machine; the agent picker (prefix a) brings it back.
 - **When a program exits:** the pane closes if it was a shell or the program exited cleanly. If it failed, the pane offers to run it again (r).
-- **After a box reboot:** nothing to do. Agents come back in the same conversation and folder, and panes reattach.
+- **After a machine reboots:** nothing to do. Agents come back in the same conversation and folder, and panes reattach.
 - **Clean up finished terminals:** `hc ls --all` lists them; `hc rm <address>` removes one.
+
+## Reading the status
+
+The second status line lists every agent on every machine, those needing you first:
+
+| Mark | Color  | Meaning                                                              |
+|------|--------|----------------------------------------------------------------------|
+| ●    | red    | blocked: it needs you, at a permission prompt, a question or a login |
+| ✗    | red    | error: its turn failed                                               |
+| ✓    | green  | done: finished a turn you haven't seen                               |
+| ◐    | yellow | working                                                              |
+| ○    | gray   | idle, including an agent that hasn't had a prompt yet                |
+
+A machine that can't be reached shows as a red "unreachable" segment until it's back.
+
+Tabs that show hc terminals are named after them: the machine's label (from `multimux machine label`), the window's most urgent mark, then each terminal's agent or program, like `🍞 ✓ claude, zsh`. The tab number takes the mark's color, so tabs that need you stand out.
+
+A ✓ turns into ○ once you focus its pane. `multimux unread` (prefix u) marks the focused one unread again.
 
 ## Troubleshooting
 
-- **nvim doesn't fill a resized pane:** press ^Z and then `fg`. This is a known hc bug with tmux.
-- **A pane says "can't reach …":** the box is unreachable. The pane retries every 2 s and needs nothing from you; ctrl-c gives up.
-- **An agent didn't come back after a reboot:** check that `systemctl --user is-enabled herdr-core-start-at-boot.service` says `enabled` on that box, and that `hc server status` there reports `version`. A Codex that hadn't taken a prompt since its last restart comes back as a shell; run `codex resume` there.
+- **A full-screen program doesn't fill a resized pane:** some programs, such as Neovim 0.12, wait for the terminal to report its new size, and tmux doesn't. Press ^Z and then `fg`, or restart the program. See [Known gaps](architecture.md#known-gaps).
+- **A pane says "can't reach …":** the machine is unreachable. The pane retries every 2 s and needs nothing from you; ctrl-c gives up.
+- **An agent didn't come back after a reboot:** check that the boot unit is enabled on that machine, and that `hc server status` there reports a `version`. Check that the agent announces a resume command. A Codex that hadn't taken a prompt since its last restart comes back as a shell; run `codex resume` there.
 - **No agent line at all:** check that `command -v hc multimux` finds both, and that you opened tmux with `multimux`, not plain `tmux`.
+
+Never start an hc server with `hc server start` from inside an agent's shell: it copies that shell's environment, including the agent's session variables, into every terminal.

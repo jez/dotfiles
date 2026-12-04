@@ -48,14 +48,12 @@ Commands:
             short name for its tabs, like an emoji or a number. Labels are
             kept on this machine, and needn't be unique.
 
-Status:
-  ● blocked (needs you)
-  ✗ error
-  ✓ done (finished a turn, not yet looked at)
+Status, as each agent reports it:
+  ● blocked: needs you (a permission prompt, a question, a login)
+  ✗ error: its turn failed
+  ✓ done: finished a turn that you haven't looked at
   ◐ working
-  ○ idle
-
-Done turns become idle once their pane has been focused.
+  ○ idle, including an agent that hasn't had a prompt yet
 
 EOF
 }
