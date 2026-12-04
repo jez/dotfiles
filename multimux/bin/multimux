@@ -19,6 +19,8 @@ Usage:
   multimux new split [--on <machine> | --pick-machine] [<split-window args>...]
   multimux seen
   multimux unread
+  multimux machine add [--label <label>] <hc machine add args>...
+  multimux machine label <machine> [<label>]
 
 Commands:
   open      Open the multimux tmux server, or multimux-<name>, starting it
@@ -35,6 +37,9 @@ Commands:
             \`hc machine ls\`.
   seen      Mark the active pane's finished turn as looked at.
   unread    Mark it as not looked at.
+  machine   Add a machine to hc (\`hc machine add\`), or set its label: a
+            short name for its tabs, like an emoji or a number. Labels are
+            kept on this machine, and needn't be unique.
 
 Status:
   ● blocked (needs you)
@@ -93,67 +98,54 @@ run_bg() {
   echo "$addr"
 }
 
-# The turn number of each terminal when it was last looked at, or "unread"
-# after prefix u, like {"<machine>/t3": 12, "t4": "unread"}.
-seen_json() {
-  cat "$state/seen.json" 2> /dev/null || echo '{}'
+# A JSON object kept in $state:
+#
+#   seen.json:   the turn number of each terminal when it was last looked at,
+#                or "unread" after prefix u, like {"box1/t3": 12, "t4": "unread"}
+#   labels.json: each machine's label, like {"box1": "🍞"}
+#
+#   read_json <file>
+read_json() {
+  cat "$state/$1" 2> /dev/null || echo '{}'
 }
 
-#   update_seen <jq filter> [<jq args>...]
-update_seen() {
-  local filter=$1 json
-  shift
+#   update_json <file> <jq filter> [<jq args>...]
+update_json() {
+  local file=$1 filter=$2 json
+  shift 2
   mkdir -p "$state"
-  json=$(seen_json | jq "$@" "$filter")
-  printf '%s\n' "$json" > "$state/seen.json"
+  json=$(read_json "$file" | jq "$@" "$filter")
+  printf '%s\n' "$json" > "$state/$file"
 }
 
 # Every terminal as tab-separated rows, those that need action first:
 #
-#     status, label, address
+#     status, label, address, machine label
 #
 # The status is "-" for terminals that don't report one (shells, editors), so
 # that every field is non-empty and `read` keeps the columns apart. A done turn
 # that has been looked at counts as idle, and a terminal marked unread counts
 # as done until it's looked at again, whatever the agent last said. The label
-# is the terminal's name, else its program: jez-3/t1 running claude -> claude.
+# is the terminal's name, else its program: box1/t1 running claude -> claude.
+# The machine label comes last because it can be empty.
 rows() {
-  hc ls --json | jq --raw-output --argjson seen "$(seen_json)" '
+  hc ls --json | jq --raw-output --argjson seen "$(read_json seen.json)" --argjson labels "$(read_json labels.json)" '
     def status:
       if .status != null and $seen[.address] == "unread" then "done"
       elif .status == "done" and (.turn // 0) <= ($seen[.address] // -1) then "idle"
       else .status // "-"
       end;
+    # box1/t3 -> box1; t3 -> ""
+    def machine:
+      .address | if contains("/") then split("/")[0] else "" end;
     def rank:
       {"blocked": 0, "error": 1, "done": 2, "working": 3, "idle": 4}[status] // 5;
 
     .terminals
     | sort_by(rank)
     | .[]
-    | [status, (.name // .agent // .address), .address]
+    | [status, (.name // .agent // .address), .address, $labels[machine] // ""]
     | @tsv'
-}
-
-# A machine's /pay/conf/box-emoji (nothing for this machine, or until it has
-# been fetched). Each is fetched once, in the background, then kept.
-emoji_of() {
-  local machine=$1 file
-  if [[ -z $machine ]]; then
-    return
-  fi
-  file=$state/emoji/$machine
-  if [[ -e $file ]]; then
-    cat "$file"
-  elif mkdir -p "$state/emoji" && mkdir "$file.fetching" 2> /dev/null; then
-    {
-      if hc exec --on "$machine" cat /pay/conf/box-emoji > "$file.new" 2> /dev/null; then
-        mv "$file.new" "$file"
-      else
-        rm -f "$file.new"
-      fi
-      rmdir "$file.fetching"
-    } > /dev/null 2>&1 &
-  fi
 }
 
 glyph() {
@@ -202,7 +194,7 @@ ansi_color() {
 # ----- commands --------------------------------------------------------------
 
 status_once() {
-  local table status label addr machine emoji style status_line='' terminals='' status_bg
+  local table status label addr machine_label style status_line='' terminals='' status_bg
   table=$(rows)
   # The theme's status line background, for the segments' arrows:
   # "none,bg=colour0" -> colour0
@@ -210,12 +202,11 @@ status_once() {
   status_bg=${status_bg:-default}
   # The agent line: one powerline segment per agent, colored by its status,
   # like "[✓ claude ][◐ codex ]".
-  while IFS=$'\t' read -r status label addr; do
+  while IFS=$'\t' read -r status label addr machine_label; do
     if [[ -z $addr ]]; then
       continue
     fi
-    machine=$(machine_of "$addr")
-    terminals+="$addr"$'\t'"$status"$'\t'"$label"$'\t'"$(emoji_of "$machine")"$'\n'
+    terminals+="$addr"$'\t'"$status"$'\t'"$label"$'\t'"$machine_label"$'\n'
     if [[ $status != - ]]; then
       style=$(segment_style "$status")
       status_line+="#[$style] $(glyph "$status") $label #[fg=${style#*,bg=},bg=$status_bg]"
@@ -224,26 +215,27 @@ status_once() {
 
   # Machines that a pane shows a terminal from, but that hc can't reach right
   # now: their terminals are missing from `hc ls` until they're back.
-  # Pane addresses: jez-3/t1, t2, jez-3/t4 -> jez-3
-  local pane_machines
+  # Pane addresses: box1/t1, t2, box1/t4 -> box1
+  local pane_machines machine
   pane_machines=$(tmux list-panes -a -F '#{@hc_addr}' | awk -F/ 'NF == 2 { print $1 }' | sort -u)
   if [[ -n $pane_machines ]]; then
-    for machine in $(hc machine ls --json | jq --raw-output '.machines[] | select(.state != "connected") | .name'); do
-      if grep -qx -- "$machine" <<< "$pane_machines"; then
-        emoji=$(emoji_of "$machine")
-        status_line+="#[fg=colour15,bg=colour1] ${emoji:+$emoji }$machine unreachable #[fg=colour1,bg=$status_bg]"
+    while IFS=$'\t' read -r machine machine_label; do
+      if [[ -n $machine ]] && grep -qx -- "$machine" <<< "$pane_machines"; then
+        status_line+="#[fg=colour15,bg=colour1] ${machine_label:+$machine_label }$machine unreachable #[fg=colour1,bg=$status_bg]"
       fi
-    done
+    done < <(hc machine ls --json | jq --raw-output --argjson labels "$(read_json labels.json)" '
+      .machines[] | select(.state != "connected") | [.name, $labels[.name] // ""] | @tsv')
   fi
 
   tmux set-option -g @hc_status "$status_line"
 
-  # Name each window that shows hc terminals after them: the box's emoji, the
+  # Name each window that shows hc terminals after them: the machine's label, the
   # most urgent agent status, then each terminal's label, like
   # "🍞 ✓ claude, zsh". The tab number takes that status's color, through the
   # window's @hc_style.
   #
-  # The first input is the terminals ("<address>\t<status>\t<label>\t<emoji>"),
+  # The first input is the terminals
+  # ("<address>\t<status>\t<label>\t<machine label>"),
   # the second is every pane ("<window>\t<address>"), which tmux lists window
   # by window. The output is "<window>\t<status>\t<name>".
   local window name
@@ -254,7 +246,7 @@ status_once() {
     awk -F'\t' '
       function flush() {
         if (window != "") {
-          print window "\t" best "\t" emoji (glyph[best] != "" ? glyph[best] " " : "") names
+          print window "\t" best "\t" prefix (glyph[best] != "" ? glyph[best] " " : "") names
         }
       }
       BEGIN {
@@ -268,7 +260,7 @@ status_once() {
       NR == FNR {
         status[$1] = $2
         label[$1] = $3
-        emoji_of[$1] = $4
+        machine_label[$1] = $4
         next
       }
       !($2 in label) {
@@ -279,7 +271,7 @@ status_once() {
         window = $1
         best = "-"
         names = ""
-        emoji = emoji_of[$2] != "" ? emoji_of[$2] " " : ""
+        prefix = machine_label[$2] != "" ? machine_label[$2] " " : ""
       }
       {
         names = names (names == "" ? "" : ", ") label[$2]
@@ -436,16 +428,17 @@ attach() {
 }
 
 pick() {
-  local picked addr status _label info title folder machine
+  local picked addr status _label _machine_label info title folder machine
   local -a addrs=() folders=() statuses=() boxes=() titles=()
   # `hc ls` has no titles or current folders, so ask each agent's terminal.
-  while IFS=$'\t' read -r status _label addr; do
+  while IFS=$'\t' read -r status _label addr _machine_label; do
     if [[ $status == - || -z $addr ]]; then
       continue
     fi
     info=$(hc get "$addr" 2> /dev/null) || continue
-    # Where it is now: /pay/home/jez/sorbet -> ~/sorbet
-    folder=$(jq --raw-output '.foreground.cwd // .cwd // "" | sub("^(/pay)?/home/[^/]+"; "~")' <<< "$info")
+    # Where it is now, with any home folder as ~:
+    # /home/ann/src -> ~/src; /Users/ann/src -> ~/src
+    folder=$(jq --raw-output '.foreground.cwd // .cwd // "" | sub("^(.*/)?(home|Users)/[^/]+"; "~")' <<< "$info")
     # Agents put a spinner or a mark in front of the title:
     # "✳ Fix the parser" -> "Fix the parser"
     title=$(jq --raw-output '.title // .name // .agent // "" | sub("^[^[:alnum:]]+ "; "")' <<< "$info")
@@ -552,7 +545,7 @@ seen() {
   fi
   turn=$(hc get "$addr" | jq --raw-output '.turn // 0')
   # shellcheck disable=SC2016 # $addr and $turn are jq variables
-  update_seen '.[$addr] = $turn' --arg addr "$addr" --argjson turn "$turn"
+  update_json seen.json '.[$addr] = $turn' --arg addr "$addr" --argjson turn "$turn"
   status_once
 }
 
@@ -561,9 +554,58 @@ unread() {
   addr=$(active_address)
   if [[ -n $addr ]]; then
     # shellcheck disable=SC2016 # $addr is a jq variable
-    update_seen '.[$addr] = "unread"' --arg addr "$addr"
+    update_json seen.json '.[$addr] = "unread"' --arg addr "$addr"
   fi
   status_once
+}
+
+# Set a machine's label; an empty one removes it.
+set_label() {
+  local machine=$1 label=$2
+  # shellcheck disable=SC2016 # $machine and $label are jq variables
+  update_json labels.json 'if $label == "" then del(.[$machine]) else .[$machine] = $label end' \
+    --arg machine "$machine" --arg label "$label"
+}
+
+#   machine add [--label <label>] <hc machine add args>...
+#   machine label <machine> [<label>]
+machine_command() {
+  local label='' before added
+  case ${1:-} in
+    add)
+      shift
+      if [[ ${1:-} == --label ]]; then
+        if [[ $# -lt 2 ]]; then
+          usage >&2
+          exit 1
+        fi
+        label=$2
+        shift 2
+      fi
+      # Let hc talk to the terminal (it may ask to install itself there),
+      # then find the new machine's name by what's new in `hc machine ls`.
+      before=$(hc machine ls --json | jq --raw-output '.machines[].name')
+      hc machine add "$@"
+      added=$(hc machine ls --json |
+        jq --raw-output --arg before "$before" '.machines[].name | select(IN($before | split("\n")[]) | not)')
+      if [[ -z $added || $added == *$'\n'* ]]; then
+        echo "multimux: Couldn't tell which machine was added; use \`multimux machine label\`" >&2
+        exit 1
+      fi
+      set_label "$added" "$label"
+      ;;
+    label)
+      if [[ $# -lt 2 || $# -gt 3 ]]; then
+        usage >&2
+        exit 1
+      fi
+      set_label "$2" "${3:-}"
+      ;;
+    *)
+      usage >&2
+      exit 1
+      ;;
+  esac
 }
 
 # ----- env setup -------------------------------------------------------------
@@ -620,6 +662,10 @@ case ${1:-open} in
     ;;
   unread)
     unread
+    ;;
+  machine)
+    shift
+    machine_command "$@"
     ;;
   -h|--help)
     usage
