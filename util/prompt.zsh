@@ -44,7 +44,9 @@ bindkey '^Y' clear-screen
 prompt pure
 
 # Hosts can set PROMPT_PURE_HOSTNAME to show something other than %m over SSH
-# (e.g., a devbox's friendly name instead of its machine hostname).
-if [ -n "$prompt_pure_username" ] && [ -n "$PROMPT_PURE_HOSTNAME" ]; then
+# (e.g., a devbox's friendly name instead of its machine hostname). Show it in
+# herdr-core (hc) terminals too: on a devbox they're as remote as SSH, but have
+# no $SSH_CONNECTION for pure to notice.
+if [ -n "$PROMPT_PURE_HOSTNAME" ] && { [ -n "$prompt_pure_username" ] || [ -n "$HC_TERMINAL_ID" ]; }; then
   prompt_pure_username="%n@${PROMPT_PURE_HOSTNAME//\%/%%} "
 fi

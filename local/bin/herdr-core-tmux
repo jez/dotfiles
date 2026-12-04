@@ -105,29 +105,51 @@ update_seen() {
   printf '%s\n' "$json" > "$state/seen.json"
 }
 
-# Every terminal that reports a status (i.e., agents) as tab-separated rows:
+# Every terminal as tab-separated rows, those that need action first:
 #
-#     status, name, address, folder.
+#     status, label, address
 #
-# A done turn that has been looked at counts as idle.
-# Those that need action are sorted earlier.
+# The status is "-" for terminals that don't report one (shells, editors), so
+# that every field is non-empty and `read` keeps the columns apart. A done turn
+# that has been looked at counts as idle. The label is the terminal's name,
+# else its program: jez-3/t1 running claude -> claude.
 rows() {
   hc ls --json | jq --raw-output --argjson seen "$(seen_json)" '
     def status:
       if .status == "done" and (.turn // 0) <= ($seen[.address] // -1)
       then "idle"
-      else .status
+      else .status // "-"
       end;
     def rank:
       {"blocked": 0, "error": 1, "done": 2, "working": 3, "idle": 4}[status] // 5;
 
     .terminals
-    | map(select(.status != null) | . + {status: status})
     | sort_by(rank)
     | .[]
-    # The folder is the last part of the cwd: /pay/src/mint -> mint
-    | [.status, (.name // .address), .address, (.cwd // "" | sub(".*/"; ""))]
+    | [status, (.name // .agent // .address), .address]
     | @tsv'
+}
+
+# A machine's /pay/conf/box-emoji (nothing for this machine, or until it has
+# been fetched). Each is fetched once, in the background, then kept.
+emoji_of() {
+  local machine=$1 file
+  if [[ -z $machine ]]; then
+    return
+  fi
+  file=$state/emoji/$machine
+  if [[ -e $file ]]; then
+    cat "$file"
+  elif mkdir -p "$state/emoji" && mkdir "$file.fetching" 2> /dev/null; then
+    {
+      if hc exec --on "$machine" cat /pay/conf/box-emoji > "$file.new" 2> /dev/null; then
+        mv "$file.new" "$file"
+      else
+        rm -f "$file.new"
+      fi
+      rmdir "$file.fetching"
+    } > /dev/null 2>&1 &
+  fi
 }
 
 glyph() {
@@ -150,22 +172,52 @@ color() {
   esac
 }
 
+# The same colors for fzf, as terminal escapes.
+ansi_color() {
+  case $1 in
+    blocked) printf '\e[1;31m' ;;
+    error)   printf '\e[31m'   ;;
+    done)    printf '\e[1;32m' ;;
+    working) printf '\e[33m'   ;;
+  esac
+}
+
 # ----- commands --------------------------------------------------------------
 
 status_once() {
-  local table status name addr _folder status_line='' labels=''
+  local table status label addr machine emoji status_line='' labels=''
   table=$(rows)
-  while IFS=$'\t' read -r status name addr _folder; do
+  while IFS=$'\t' read -r status label addr; do
     if [[ -z $addr ]]; then
       continue
     fi
-    status_line+="$(color "$status")$(glyph "$status")#[default] $name  "
-    labels+="$addr"$'\t'"$(glyph "$status") $name"$'\n'
+    machine=$(machine_of "$addr")
+    emoji=$(emoji_of "$machine")
+    if [[ $status == - ]]; then
+      labels+="$addr"$'\t'"${emoji:+$emoji }$label"$'\n'
+    else
+      status_line+="$(color "$status")$(glyph "$status")#[default] ${emoji:+$emoji }$label  "
+      labels+="$addr"$'\t'"${emoji:+$emoji }$(glyph "$status") $label"$'\n'
+    fi
   done <<< "$table"
+
+  # Machines that a pane shows a terminal from, but that hc can't reach right
+  # now: their terminals are missing from `hc ls` until they're back.
+  # Pane addresses: jez-3/t1, t2, jez-3/t4 -> jez-3
+  local pane_machines
+  pane_machines=$(tmux list-panes -a -F '#{@hc_addr}' | awk -F/ 'NF == 2 { print $1 }' | sort -u)
+  if [[ -n $pane_machines ]]; then
+    for machine in $(hc machine ls --json | jq --raw-output '.machines[] | select(.state != "connected") | .name'); do
+      if grep -qx -- "$machine" <<< "$pane_machines"; then
+        emoji=$(emoji_of "$machine")
+        status_line+="#[fg=red]⚠ ${emoji:+$emoji }$machine unreachable#[default]  "
+      fi
+    done
+  fi
 
   tmux set-option -g @hc_status "$status_line"
 
-  # Name each window that shows hc terminals after them, like "◐ foo ○ bar".
+  # Name each window that shows hc terminals after them, like "🍞 ◐ claude 🍞 zsh".
   # The first input is the labels ("<address>\t<label>"), the second is every
   # pane ("<window>\t<address>"), which tmux lists window by window.
   local window label
@@ -249,7 +301,7 @@ status_watch() {
 }
 
 attach() {
-  local addr=$1 info outcome name cwd argv=() word key
+  local addr=$1 info outcome name cwd argv=() word key exit_code
   tmux set-option -p -t "$TMUX_PANE" @hc_addr "$addr"
 
   while true; do
@@ -287,7 +339,19 @@ attach() {
   while IFS= read -r word; do
     argv+=("$word")
   done < <(jq --raw-output '.argv // [] | .[]' <<< "$info")
-  echo "[$addr ${name:+($name) }$outcome, exit $(jq --raw-output '.exit_code // "?"' <<< "$info")]"
+  exit_code=$(jq --raw-output '.exit_code // "?"' <<< "$info")
+
+  # Close the pane when a shell exits, or anything else exits cleanly. Offer
+  # to rerun only a program that failed or was lost (exit_code null).
+  # argv[0]: /home/linuxbrew/.linuxbrew/bin/zsh -> zsh
+  case ${argv[0]##*/} in
+    zsh | bash | sh | fish) exit_code=0 ;;
+  esac
+  if [[ $outcome == finished && $exit_code == 0 ]]; then
+    tmux set-option -p -u -t "$TMUX_PANE" @hc_addr
+    return
+  fi
+  echo "[$addr ${name:+($name) }$outcome, exit $exit_code]"
 
   if [[ ${#argv[@]} -gt 0 ]]; then
     read -r -n1 -p "r: run ${argv[*]} again here; any other key: close this pane " key || key=
@@ -305,14 +369,29 @@ attach() {
 }
 
 pick() {
-  local picked addr pane
-  # Show status, name and folder; keep the address first for after the pick.
+  local picked addr status _label info title folder machine
+  # One line per agent: its address (hidden, for after the pick), then status,
+  # machine, title and folder. `hc ls` has no titles, so ask each terminal.
   picked=$(rows |
-    awk -F'\t' -v OFS='\t' '{ print $3, $1, $2, $4 }' |
-    fzf --delimiter='\t' --with-nth=2.. --no-sort --reverse --prompt='agent> ') || exit 0
+    while IFS=$'\t' read -r status _label addr; do
+      if [[ $status == - || -z $addr ]]; then
+        continue
+      fi
+      info=$(hc get "$addr" 2> /dev/null) || continue
+      # Agents put a spinner or a mark in front of the title:
+      # "✳ Fix the parser" -> "Fix the parser"
+      title=$(jq --raw-output '.title // .name // .agent // "" | sub("^[^[:alnum:]]+ "; "")' <<< "$info")
+      # Where it is now: /pay/home/jez/sorbet -> ~/sorbet
+      folder=$(jq --raw-output '.foreground.cwd // .cwd // "" | sub("^(/pay)?/home/[^/]+"; "~")' <<< "$info")
+      machine=$(machine_of "$addr")
+      printf '%s\t%b%s %-7s\e[0m\t%s\t%s\t%s\n' "$addr" "$(ansi_color "$status")" "$(glyph "$status")" "$status" \
+        "$(emoji_of "$machine")${machine:+ }${machine:-here}" "$title" "$folder"
+    done |
+    fzf --ansi --delimiter='\t' --with-nth=2.. --no-sort --reverse --prompt='agent> ') || exit 0
   # "<address>\t<status>\t..." -> "<address>"
   addr=${picked%%$'\t'*}
 
+  local pane
   pane=$(tmux list-panes -a -F '#{pane_id} #{@hc_addr}' | awk -v addr="$addr" '$2 == addr { print $1; exit }')
   if [[ -n $pane ]]; then
     tmux switch-client -t "$pane" \; select-window -t "$pane" \; select-pane -t "$pane"
@@ -366,7 +445,7 @@ pick_machine() {
   local picked
   picked=$({
     printf '\t(this machine)\n'
-    hc machine ls --json | jq --raw-output '.machines[] | "\(.name)\t\(.name)"'
+    hc machine ls --json | jq --raw-output '.machines | sort_by(.name) | .[] | "\(.name)\t\(.name)"'
   } | fzf --delimiter='\t' --with-nth=2 --no-sort --reverse --prompt='machine> ') || return 1
   # "<name>\t<shown as>" -> "<name>"
   echo "${picked%%$'\t'*}"
@@ -391,7 +470,6 @@ unread() {
     # shellcheck disable=SC2016 # $addr is a jq variable
     update_seen 'del(.[$addr])' --arg addr "$addr"
   fi
-  tmux display-message "marked ${addr:-nothing} unread"
   status_once
 }
 
