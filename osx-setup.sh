@@ -60,8 +60,11 @@ open -a Amethyst.app
   ln -s ~/Dropbox/Notes notes
 )
 
-# Install Iosevka Fixed
-#   https://github.com/be5invis/Iosevka/blob/master/doc/PACKAGE-LIST.md#packaging-formats
+# Install Iosevka Fixed, with its line metrics patched for macOS (see the
+# script for why; without it, Powerline glyphs hang out of iTerm2's cells)
+~/.dotfiles/install-iosevka.sh
+# or for Stripe laptops:
+~/stripe/dotfiles/install-iosevka.sh
 
 # Set up host-specific (git, sh, zsh, etc.)
 # The best way to do this is to look at MacBook Air, Dropbox, & Stripe manually
