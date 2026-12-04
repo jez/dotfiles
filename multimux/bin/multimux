@@ -25,7 +25,7 @@ Usage:
 
 Commands:
   open      Open the multimux tmux server, or multimux-<name>, starting it
-            if needed. The default command. Plain tmux servers stay plain.
+            if needed. The default command.
   attach    Show the terminal at <address> in this pane. Reattaches when the
             viewer drops, and offers to rerun the command once it exits.
             With --like, first start a new shell on <address>'s machine, in
@@ -60,6 +60,9 @@ EOF
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/multimux
 self=$0
+# Separates the fields of rows(). Unlike a tab, it isn't whitespace to
+# `read`, so empty fields stay put.
+sep=$'\x1f'
 
 # Each attach pane carries its terminal's address in the @hc_addr pane option.
 # That's how everything else finds hc panes.
@@ -97,7 +100,7 @@ run_bg() {
   if [[ -n $cwd ]]; then
     run+=(--cwd "$cwd")
   fi
-  addr=$("${run[@]}" "$@" | jq --raw-output '.address')
+  addr=$("${run[@]}" "$@" | jq --exit-status --raw-output '.address')
   # `hc run --on` prints the address relative to that machine: t3 -> <machine>/t3
   if [[ -n $machine && $addr != */* ]]; then
     addr=$machine/$addr
@@ -111,36 +114,45 @@ run_bg() {
 #                or "unread" after prefix u, like {"box1/t3": 12, "t4": "unread"}
 #   labels.json: each machine's label, like {"box1": "🍞"}
 #
+# A missing or empty file counts as {}.
+#
 #   read_json <file>
 read_json() {
-  cat "$state/$1" 2> /dev/null || echo '{}'
+  jq --slurp 'add // {}' "$state/$1" 2> /dev/null || echo '{}'
 }
 
+# Several hooks can update seen.json at once. Each writes a whole new file
+# and moves it into place, so a reader never sees half of one (though one
+# update can undo another).
+#
 #   update_json <file> <jq filter> [<jq args>...]
 update_json() {
-  local file=$1 filter=$2 json
+  local file=$1 filter=$2 tmp
   shift 2
   mkdir -p "$state"
-  json=$(read_json "$file" | jq "$@" "$filter")
-  printf '%s\n' "$json" > "$state/$file"
+  tmp=$(mktemp "$state/.$file.XXXXXX")
+  read_json "$file" | jq "$@" "$filter" > "$tmp"
+  mv "$tmp" "$state/$file"
 }
 
-# Every terminal as tab-separated rows, those that need action first:
+# Every terminal as a row of $sep-separated fields, those that need action
+# first:
 #
-#     status, label, address, machine label
+#     status, name, address, machine label
 #
-# The status is "-" for terminals that don't report one (shells, editors), so
-# that every field is non-empty and `read` keeps the columns apart. A done turn
-# that has been looked at counts as idle, and a terminal marked unread counts
-# as done until it's looked at again, whatever the agent last said. The label
-# is the terminal's name, else its program: box1/t1 running claude -> claude.
-# The machine label comes last because it can be empty.
+# The status is empty for terminals that don't report one (shells, editors).
+# The name is the terminal's own, else its program's: box1/t1 running claude
+# -> claude.
 rows() {
   hc ls --json | jq --raw-output --argjson seen "$(read_json seen.json)" --argjson labels "$(read_json labels.json)" '
+    # Whether a done turn has been looked at decides what it shows as:
+    #   done, turn 12, seen at turn 12 -> idle
+    #   done, turn 13, seen at turn 12 -> done
+    #   any status, seen "unread"      -> done (until it is looked at again)
     def status:
       if .status != null and $seen[.address] == "unread" then "done"
       elif .status == "done" and (.turn // 0) <= ($seen[.address] // -1) then "idle"
-      else .status // "-"
+      else .status // ""
       end;
     # box1/t3 -> box1; t3 -> ""
     def machine:
@@ -151,8 +163,9 @@ rows() {
     .terminals
     | sort_by(rank)
     | .[]
-    | [status, (.name // .agent // .address), .address, $labels[machine] // ""]
-    | @tsv'
+    | [status, ([.name, .agent, .address] | map(select(. != null and . != "")) | first),
+       .address, $labels[machine] // ""]
+    | join($sep)' --arg sep "$sep"
 }
 
 glyph() {
@@ -166,18 +179,8 @@ glyph() {
   esac
 }
 
-color() {
-  case $1 in
-    blocked) printf '#[fg=red,bold]'   ;;
-    error)   printf '#[fg=red]'        ;;
-    done)    printf '#[fg=green,bold]' ;;
-    working) printf '#[fg=yellow]'     ;;
-  esac
-}
-
 # A status as a colored segment of the agent line or a tab number, in the
-# Solarized palette of the tmuxline theme. Idle (and no status) stays plain
-# in tabs.
+# Solarized palette of the tmuxline theme.
 segment_style() {
   case $1 in
     blocked) printf 'fg=colour15,bg=colour1,bold' ;;
@@ -201,22 +204,25 @@ ansi_color() {
 # ----- commands --------------------------------------------------------------
 
 status_once() {
-  local table status label addr machine_label style status_line='' terminals='' status_bg
-  table=$(rows)
+  local table status name addr machine_label style status_line='' terminals='' status_bg
+  # If hc doesn't answer, keep showing what's there rather than blanking it.
+  table=$(rows) || return
   # The theme's status line background, for the segments' arrows:
   # "none,bg=colour0" -> colour0
   status_bg=$(tmux show-options -gv status-style | sed -n 's/.*bg=\([^,]*\).*/\1/p')
   status_bg=${status_bg:-default}
   # The agent line: one powerline segment per agent, colored by its status,
   # like "[✓ claude ][◐ codex ]".
-  while IFS=$'\t' read -r status label addr machine_label; do
+  # The line is shown through #{E:...}, so a # in a name is doubled to stay
+  # a #: "fix #12" -> "fix ##12".
+  while IFS=$sep read -r status name addr machine_label; do
     if [[ -z $addr ]]; then
       continue
     fi
-    terminals+="$addr"$'\t'"$status"$'\t'"$label"$'\t'"$machine_label"$'\n'
-    if [[ $status != - ]]; then
+    terminals+="$addr$sep$status$sep$name$sep$machine_label"$'\n'
+    if [[ -n $status ]]; then
       style=$(segment_style "$status")
-      status_line+="#[$style] $(glyph "$status") $label #[fg=${style#*,bg=},bg=$status_bg]"
+      status_line+="#[$style] $(glyph "$status") ${name//#/##} #[fg=${style#*,bg=},bg=$status_bg]"
     fi
   done <<< "$table"
 
@@ -228,6 +234,7 @@ status_once() {
   if [[ -n $pane_machines ]]; then
     while IFS=$'\t' read -r machine machine_label; do
       if [[ -n $machine ]] && grep -qx -- "$machine" <<< "$pane_machines"; then
+        machine_label=${machine_label//#/##}
         status_line+="#[fg=colour15,bg=colour1] ${machine_label:+$machine_label }$machine unreachable #[fg=colour1,bg=$status_bg]"
       fi
     done < <(hc machine ls --json | jq --raw-output --argjson labels "$(read_json labels.json)" '
@@ -236,24 +243,22 @@ status_once() {
 
   tmux set-option -g @hc_status "$status_line"
 
-  # Name each window that shows hc terminals after them: the machine's label, the
-  # most urgent agent status, then each terminal's label, like
-  # "🍞 ✓ claude, zsh". The tab number takes that status's color, through the
-  # window's @hc_style.
+  # Name each window that shows hc terminals after them: the label of its
+  # first hc pane's machine, the most urgent agent status, then each
+  # terminal's name, like "🍞 ✓ claude, zsh". The tab number takes that
+  # status's color, through the window's @hc_style.
   #
-  # The first input is the terminals
-  # ("<address>\t<status>\t<label>\t<machine label>"),
-  # the second is every pane ("<window>\t<address>"), which tmux lists window
-  # by window. The output is "<window>\t<status>\t<name>".
-  local window name
-  tmux list-windows -a -F '#{window_id}' | while read -r window; do
-    tmux set-option -w -u -t "$window" @hc_style
-  done
-  tmux list-panes -a -F '#{window_id}	#{@hc_addr}' |
-    awk -F'\t' '
+  # The first input is the terminals ("<address> <status> <name> <machine
+  # label>"), the second is every pane ("<window> <address>"), which tmux
+  # lists window by window, both $sep-separated. The output is a line for
+  # every window, "<window> <status> <window name>", where the window name
+  # is empty for windows without hc terminals.
+  local window window_name
+  tmux list-panes -a -F "#{window_id}$sep#{@hc_addr}" |
+    awk -F "$sep" -v OFS="$sep" '
       function flush() {
         if (window != "") {
-          print window "\t" best "\t" prefix (glyph[best] != "" ? glyph[best] " " : "") names
+          print window, best, (names == "" ? "" : prefix (best in glyph ? glyph[best] " " : "") names)
         }
       }
       BEGIN {
@@ -266,22 +271,24 @@ status_once() {
       }
       NR == FNR {
         status[$1] = $2
-        label[$1] = $3
+        name[$1] = $3
         machine_label[$1] = $4
-        next
-      }
-      !($2 in label) {
         next
       }
       $1 != window {
         flush()
         window = $1
-        best = "-"
+        best = ""
         names = ""
-        prefix = machine_label[$2] != "" ? machine_label[$2] " " : ""
+      }
+      !($2 in name) {
+        next
       }
       {
-        names = names (names == "" ? "" : ", ") label[$2]
+        if (names == "") {
+          prefix = machine_label[$2] != "" ? machine_label[$2] " " : ""
+        }
+        names = names (names == "" ? "" : ", ") name[$2]
         if ((status[$2] in rank) && (!(best in rank) || rank[status[$2]] < rank[best])) {
           best = status[$2]
         }
@@ -290,11 +297,17 @@ status_once() {
         flush()
       }
     ' <(printf '%s' "$terminals") - |
-    while IFS=$'\t' read -r window status name; do
-      tmux rename-window -t "$window" "$name"
+    while IFS=$sep read -r window status window_name; do
+      if [[ -n $window_name ]]; then
+        tmux rename-window -t "$window" "$window_name"
+      fi
+      # Idle (and no status) leaves the tab number plain.
       case $status in
         blocked | error | done | working)
           tmux set-option -w -t "$window" @hc_style "$(segment_style "$status")"
+          ;;
+        *)
+          tmux set-option -w -u -t "$window" @hc_style
           ;;
       esac
     done
@@ -323,6 +336,10 @@ restyle_tabs() {
 }
 
 status_watch() {
+  if [[ -z ${TMUX:-} ]]; then
+    echo "multimux: status --watch runs inside tmux" >&2
+    exit 1
+  fi
   # One watcher per tmux server, ending when its server does.
   # $TMUX: /tmp/tmux-1000/default,4321,0 -> 4321,0 -> 4321
   local server_pid
@@ -367,7 +384,7 @@ status_watch() {
 }
 
 attach() {
-  local addr=$1 info outcome name cwd argv=() word key exit_code
+  local addr=$1 info outcome name cwd argv=() word key exit_code new
   tmux set-option -p -t "$TMUX_PANE" @hc_addr "$addr"
 
   while true; do
@@ -409,8 +426,9 @@ attach() {
 
   # Close the pane when a shell exits, or anything else exits cleanly. Offer
   # to rerun only a program that failed or was lost (exit_code null).
-  # argv[0]: /home/linuxbrew/.linuxbrew/bin/zsh -> zsh
-  case ${argv[0]##*/} in
+  # argv[0]: /home/linuxbrew/.linuxbrew/bin/zsh -> zsh (nothing once it's gone)
+  word=${argv[0]:-}
+  case ${word##*/} in
     zsh | bash | sh | fish) exit_code=0 ;;
   esac
   if [[ $outcome == finished && $exit_code == 0 ]]; then
@@ -427,8 +445,11 @@ attach() {
       if [[ -n $name ]]; then
         hc rm "$addr" > /dev/null 2>&1 || true
       fi
-      exec "$self" attach "$(run_bg "$(machine_of "$addr")" "$cwd" "$name" -- "${argv[@]}")"
+      new=$(run_bg "$(machine_of "$addr")" "$cwd" "$name" -- "${argv[@]}")
+      exec "$self" attach "$new"
     fi
+  else
+    read -r -n1 -p 'any key: close this pane ' || true
   fi
 
   tmux set-option -p -u -t "$TMUX_PANE" @hc_addr
@@ -437,14 +458,15 @@ attach() {
 # A new shell on the machine of the terminal at <address>, in the folder it's
 # in now (its foreground program's), shown in this pane.
 attach_like() {
-  local addr=$1 info cwd
+  local addr=$1 info cwd new
   if ! info=$(hc get "$addr" 2>&1); then
     echo "[can't reach $addr: $(jq --raw-output '.error.message // .' <<< "$info")]"
     read -r -n1 -p 'any key: close this pane ' || true
     return
   fi
   cwd=$(jq --raw-output '.foreground.cwd // .cwd // empty' <<< "$info")
-  attach "$(run_bg "$(machine_of "$addr")" "$cwd" '')"
+  new=$(run_bg "$(machine_of "$addr")" "$cwd" '')
+  attach "$new"
 }
 
 # After split-window: turn the new pane into a shell like the terminal of the
@@ -455,7 +477,7 @@ attach_like() {
 #   adopt_split <new pane> <pane split from>
 adopt_split() {
   local pane=$1 origin=$2 addr
-  if [[ -n $(tmux display-message -p -t "$pane" '#{pane_start_command}') ]]; then
+  if [[ -z $origin || -n $(tmux display-message -p -t "$pane" '#{pane_start_command}') ]]; then
     return
   fi
   addr=$(tmux display-message -p -t "$origin" '#{@hc_addr}')
@@ -465,11 +487,11 @@ adopt_split() {
 }
 
 pick() {
-  local picked addr status _label _machine_label info title folder machine
+  local picked addr status _name _machine_label info title folder machine
   local -a addrs=() folders=() statuses=() boxes=() titles=()
   # `hc ls` has no titles or current folders, so ask each agent's terminal.
-  while IFS=$'\t' read -r status _label addr _machine_label; do
-    if [[ $status == - || -z $addr ]]; then
+  while IFS=$sep read -r status _name addr _machine_label; do
+    if [[ -z $status || -z $addr ]]; then
       continue
     fi
     info=$(hc get "$addr" 2> /dev/null) || continue
@@ -524,22 +546,18 @@ pick() {
 }
 
 new_window() {
-  local addr machine='' cwd=''
-  case ${1:-} in
-    --on)
-      if [[ $# -lt 2 ]]; then
-        usage >&2
-        exit 1
-      fi
+  local addr machine='' cwd='' new
+  case $#:${1:-} in
+    2:--on)
       machine=$2
       ;;
-    --pick-machine)
+    1:--pick-machine)
       machine=$(pick_machine) || return 0
       if [[ -z $machine ]]; then
         cwd=$HOME
       fi
       ;;
-    '')
+    0:)
       addr=$(active_address)
       if [[ -n $addr ]]; then
         tmux new-window "$(attach_command --like "$addr")"
@@ -552,16 +570,20 @@ new_window() {
       exit 1
       ;;
   esac
-  tmux new-window "$(attach_command "$(run_bg "$machine" "$cwd" '')")"
+  new=$(run_bg "$machine" "$cwd" '')
+  tmux new-window "$(attach_command "$new")"
 }
 
 # Fuzzy-pick a machine from `hc machine ls`, or this one; prints its name
-# (nothing for this one). Fails when nothing was picked.
+# (nothing for this one). Fails when nothing was picked. Each line is
+# "<name>\t<shown as>", like "box1\t🍞 box1 (connected)".
 pick_machine() {
   local picked
   picked=$({
     printf '\t(this machine)\n'
-    hc machine ls --json | jq --raw-output '.machines | sort_by(.name) | .[] | "\(.name)\t\(.name)"'
+    hc machine ls --json | jq --raw-output --argjson labels "$(read_json labels.json)" '
+      .machines | sort_by(.name) | .[]
+      | "\(.name)\t\($labels[.name] // "" | if . == "" then "" else . + " " end)\(.name) (\(.state))"'
   } | fzf --delimiter='\t' --with-nth=2 --no-sort --reverse --prompt='machine> ') || return 1
   # "<name>\t<shown as>" -> "<name>"
   echo "${picked%%$'\t'*}"
@@ -573,7 +595,8 @@ seen() {
   if [[ -z $addr ]]; then
     return
   fi
-  turn=$(hc get "$addr" | jq --raw-output '.turn // 0')
+  # Nothing to mark while its machine can't be reached.
+  turn=$(hc get "$addr" 2> /dev/null | jq --raw-output '.turn // 0') || return 0
   # shellcheck disable=SC2016 # $addr and $turn are jq variables
   update_json seen.json '.[$addr] = $turn' --arg addr "$addr" --argjson turn "$turn"
   status_once
@@ -612,8 +635,12 @@ machine_command() {
         label=$2
         shift 2
       fi
+      if [[ -z $label ]]; then
+        exec hc machine add "$@"
+      fi
       # Let hc talk to the terminal (it may ask to install itself there),
-      # then find the new machine's name by what's new in `hc machine ls`.
+      # then find the new machine's name by what's new in `hc machine ls`:
+      #   before: box1; after: box1, box2 -> box2
       before=$(hc machine ls --json | jq --raw-output '.machines[].name')
       hc machine add "$@"
       added=$(hc machine ls --json |
@@ -683,19 +710,16 @@ case ${1:-open} in
     pick
     ;;
   new)
-    if [[ $# -gt 3 ]]; then
-      usage >&2
-      exit 1
-    fi
     shift
     new_window "$@"
     ;;
   adopt-split)
-    if [[ $# -ne 3 ]]; then
+    # The origin pane can come out empty from the hook's format.
+    if [[ $# -lt 2 || $# -gt 3 ]]; then
       usage >&2
       exit 1
     fi
-    adopt_split "$2" "$3"
+    adopt_split "$2" "${3:-}"
     ;;
   seen)
     seen
