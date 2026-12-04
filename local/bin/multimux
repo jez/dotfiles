@@ -7,17 +7,17 @@ set -euo pipefail
 usage() {
   cat <<EOF
 
-herdr-core-tmux: Show herdr-core (hc) terminals in tmux panes, with each
+multimux: Show herdr-core (hc) terminals in tmux panes, with each
 agent's status, across every machine this hc knows (\`hc machine ls\`).
 
 Usage:
-  herdr-core-tmux attach <address>
-  herdr-core-tmux status [--watch]
-  herdr-core-tmux pick
-  herdr-core-tmux new window [--on <machine> | --pick-machine]
-  herdr-core-tmux new split [--on <machine> | --pick-machine] [<split-window args>...]
-  herdr-core-tmux seen
-  herdr-core-tmux unread
+  multimux attach <address>
+  multimux status [--watch]
+  multimux pick
+  multimux new window [--on <machine> | --pick-machine]
+  multimux new split [--on <machine> | --pick-machine] [<split-window args>...]
+  multimux seen
+  multimux unread
 
 Commands:
   attach    Show the terminal at <address> in this pane. Reattaches when the
@@ -45,7 +45,7 @@ Done turns become idle once their pane has been focused.
 EOF
 }
 
-state=${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core-tmux
+state=${XDG_STATE_HOME:-$HOME/.local/state}/multimux
 self=$0
 
 # Each attach pane carries its terminal's address in the @hc_addr pane option.
@@ -327,7 +327,7 @@ status_watch() {
   server_pid=${TMUX#*,}
   server_pid=${server_pid%%,*}
 
-  watch_lock="${TMPDIR:-/tmp}/herdr-core-tmux.$server_pid"
+  watch_lock="${TMPDIR:-/tmp}/multimux.$server_pid"
   if ! mkdir "$watch_lock" 2> /dev/null; then
     # Another watcher holds the lock. If it's still alive (signal 0 only
     # checks), leave it be; otherwise take over its stale lock.
@@ -567,7 +567,7 @@ unread() {
 
 for tool in hc jq tmux; do
   if ! command -v "$tool" > /dev/null; then
-    echo "herdr-core-tmux: This script requires $tool" >&2
+    echo "multimux: This script requires $tool" >&2
     exit 1
   fi
 done
