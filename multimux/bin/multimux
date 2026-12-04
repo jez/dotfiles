@@ -13,10 +13,11 @@ agent's status, across every machine this hc knows (\`hc machine ls\`).
 Usage:
   multimux [open [<name>]]
   multimux attach <address>
+  multimux attach --like <address>
   multimux status [--watch]
   multimux pick
-  multimux new window [--on <machine> | --pick-machine]
-  multimux new split [--on <machine> | --pick-machine] [<split-window args>...]
+  multimux new [--on <machine> | --pick-machine]
+  multimux adopt-split <new pane> <pane split from>
   multimux seen
   multimux unread
   multimux machine add [--label <label>] <hc machine add args>...
@@ -27,14 +28,20 @@ Commands:
             if needed. The default command. Plain tmux servers stay plain.
   attach    Show the terminal at <address> in this pane. Reattaches when the
             viewer drops, and offers to rerun the command once it exits.
+            With --like, first start a new shell on <address>'s machine, in
+            its current folder.
   status    Update the status line and the names of windows that show hc
             terminals. With --watch, keep updating on every hc event (one
             watcher per tmux server).
   pick      Fuzzy-pick a terminal and switch to its pane (or open one).
-  new       Start a new hc shell in a new window or a split: on the machine
-            and in the folder of the active pane's terminal, or with --on in
-            the home folder of <machine>. --pick-machine fuzzy-picks one from
+  new       Start a new hc shell in a new window: on the machine and in the
+            folder of the active pane's terminal, or with --on in the home
+            folder of <machine>. --pick-machine fuzzy-picks one from
             \`hc machine ls\`.
+  adopt-split
+            Run by tmux after every split-window: when the pane split from
+            shows an hc terminal, turn the new pane into an hc shell like
+            \`attach --like\`, so that every split binding works as is.
   seen      Mark the active pane's finished turn as looked at.
   unread    Mark it as not looked at.
   machine   Add a machine to hc (\`hc machine add\`), or set its label: a
@@ -70,8 +77,10 @@ machine_of() {
   fi
 }
 
+#   attach_command [--like] <address>
 attach_command() {
-  printf '%q attach %q' "$self" "$1"
+  printf '%q attach' "$self"
+  printf ' %q' "$@"
 }
 
 # Start a command (a shell when there's none) in the background, and print
@@ -427,6 +436,36 @@ attach() {
   tmux set-option -p -u -t "$TMUX_PANE" @hc_addr
 }
 
+# A new shell on the machine of the terminal at <address>, in the folder it's
+# in now (its foreground program's), shown in this pane.
+attach_like() {
+  local addr=$1 info cwd
+  if ! info=$(hc get "$addr" 2>&1); then
+    echo "[can't reach $addr: $(jq --raw-output '.error.message // .' <<< "$info")]"
+    read -r -n1 -p 'any key: close this pane ' || true
+    return
+  fi
+  cwd=$(jq --raw-output '.foreground.cwd // .cwd // empty' <<< "$info")
+  attach "$(run_bg "$(machine_of "$addr")" "$cwd" '')"
+}
+
+# After split-window: turn the new pane into a shell like the terminal of the
+# pane it split from, if that shows one. A split that runs a command of its
+# own (split-window 'htop') stays as it is. multimux.conf's hook works out
+# which pane it split from.
+#
+#   adopt_split <new pane> <pane split from>
+adopt_split() {
+  local pane=$1 origin=$2 addr
+  if [[ -n $(tmux display-message -p -t "$pane" '#{pane_start_command}') ]]; then
+    return
+  fi
+  addr=$(tmux display-message -p -t "$origin" '#{@hc_addr}')
+  if [[ -n $addr ]]; then
+    tmux respawn-pane -k -t "$pane" "$(attach_command --like "$addr")"
+  fi
+}
+
 pick() {
   local picked addr status _label _machine_label info title folder machine
   local -a addrs=() folders=() statuses=() boxes=() titles=()
@@ -486,10 +525,8 @@ pick() {
   fi
 }
 
-new_here() {
-  local mode=$1 addr machine='' cwd='' new
-  shift
-
+new_window() {
+  local addr machine='' cwd=''
   case ${1:-} in
     --on)
       if [[ $# -lt 2 ]]; then
@@ -497,32 +534,27 @@ new_here() {
         exit 1
       fi
       machine=$2
-      shift 2
       ;;
     --pick-machine)
-      shift
       machine=$(pick_machine) || return 0
       if [[ -z $machine ]]; then
         cwd=$HOME
       fi
       ;;
-    *)
+    '')
       addr=$(active_address)
       if [[ -n $addr ]]; then
-        machine=$(machine_of "$addr")
-        cwd=$(hc get "$addr" | jq --raw-output '.cwd // empty')
-      else
-        cwd=$(tmux display-message -p '#{pane_current_path}')
+        tmux new-window "$(attach_command --like "$addr")"
+        return
       fi
+      cwd=$(tmux display-message -p '#{pane_current_path}')
+      ;;
+    *)
+      usage >&2
+      exit 1
       ;;
   esac
-
-  new=$(run_bg "$machine" "$cwd" '')
-  if [[ $mode == split ]]; then
-    tmux split-window "$@" "$(attach_command "$new")"
-  else
-    tmux new-window "$(attach_command "$new")"
-  fi
+  tmux new-window "$(attach_command "$(run_bg "$machine" "$cwd" '')")"
 }
 
 # Fuzzy-pick a machine from `hc machine ls`, or this one; prints its name
@@ -629,11 +661,14 @@ case ${1:-open} in
     exec tmux -L "multimux${2:+-$2}" new-session -A -s main
     ;;
   attach)
-    if [[ $# -ne 2 ]]; then
+    if [[ $# -eq 2 ]]; then
+      attach "$2"
+    elif [[ $# -eq 3 && $2 == --like ]]; then
+      attach_like "$3"
+    else
       usage >&2
       exit 1
     fi
-    attach "$2"
     ;;
   status)
     if [[ $# -gt 2 || ( $# -eq 2 && $2 != --watch ) ]]; then
@@ -650,12 +685,19 @@ case ${1:-open} in
     pick
     ;;
   new)
-    if [[ ${2:-} != window && ${2:-} != split ]]; then
+    if [[ $# -gt 3 ]]; then
       usage >&2
       exit 1
     fi
     shift
-    new_here "$@"
+    new_window "$@"
+    ;;
+  adopt-split)
+    if [[ $# -ne 3 ]]; then
+      usage >&2
+      exit 1
+    fi
+    adopt_split "$2" "$3"
     ;;
   seen)
     seen
