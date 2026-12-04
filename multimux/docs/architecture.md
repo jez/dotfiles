@@ -12,7 +12,7 @@ herdr-core (`hc`) is a terminal runtime: it runs terminals as long-lived objects
 4. **Status from the programs themselves.** Agents report working, done, blocked or error over a small escape sequence ([OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)), instead of something guessing from the screen. Claude Code reports it natively. hc stores the last report for each terminal, along with when it came and a count of finished turns, and builds on it:
    - `hc ls` and `hc get` show it, and `hc events` streams every change. That's all multimux uses.
    - `hc wait` blocks until a terminal stops working, or, for an agent's child terminals, until all or any of them do.
-   - `hc send --if idle --wait` types a message only if the agent is idle, then waits for the turn it starts.
+   - `hc send` pastes a message and presses Enter. It holds off while a person is typing into that terminal (up to 60 s after their last key, so it never mixes into their draft), and it refuses a terminal that's blocked, so it can't answer a permission prompt by accident. `--if idle` or `--if working` types only in that status, and `--wait` then waits for the turn the message starts.
    - When an agent starts other agents in child terminals, hc can type a short note into the parent when a child finishes, blocks or fails.
 
    Together, these let one agent hand work to others and follow it without reading their screens.
