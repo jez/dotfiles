@@ -90,8 +90,8 @@ run_bg() {
   echo "$addr"
 }
 
-# The turn number of each terminal when it was last looked at, like
-# {"<machine>/t3": 12, "t4": 3}.
+# The turn number of each terminal when it was last looked at, or "unread"
+# after prefix u, like {"<machine>/t3": 12, "t4": "unread"}.
 seen_json() {
   cat "$state/seen.json" 2> /dev/null || echo '{}'
 }
@@ -111,13 +111,14 @@ update_seen() {
 #
 # The status is "-" for terminals that don't report one (shells, editors), so
 # that every field is non-empty and `read` keeps the columns apart. A done turn
-# that has been looked at counts as idle. The label is the terminal's name,
-# else its program: jez-3/t1 running claude -> claude.
+# that has been looked at counts as idle, and a terminal marked unread counts
+# as done until it's looked at again, whatever the agent last said. The label
+# is the terminal's name, else its program: jez-3/t1 running claude -> claude.
 rows() {
   hc ls --json | jq --raw-output --argjson seen "$(seen_json)" '
     def status:
-      if .status == "done" and (.turn // 0) <= ($seen[.address] // -1)
-      then "idle"
+      if .status != null and $seen[.address] == "unread" then "done"
+      elif .status == "done" and (.turn // 0) <= ($seen[.address] // -1) then "idle"
       else .status // "-"
       end;
     def rank:
@@ -172,6 +173,19 @@ color() {
   esac
 }
 
+# A status as a colored segment of the agent line or a tab number, in the
+# Solarized palette of the tmuxline theme. Idle (and no status) stays plain
+# in tabs.
+segment_style() {
+  case $1 in
+    blocked) printf 'fg=colour15,bg=colour1,bold' ;;
+    error)   printf 'fg=colour15,bg=colour1'      ;;
+    done)    printf 'fg=colour15,bg=colour2,bold' ;;
+    working) printf 'fg=colour0,bg=colour3'       ;;
+    *)       printf 'fg=colour7,bg=colour11'      ;;
+  esac
+}
+
 # The same colors for fzf, as terminal escapes.
 ansi_color() {
   case $1 in
@@ -185,19 +199,23 @@ ansi_color() {
 # ----- commands --------------------------------------------------------------
 
 status_once() {
-  local table status label addr machine emoji status_line='' labels=''
+  local table status label addr machine emoji style status_line='' terminals='' status_bg
   table=$(rows)
+  # The theme's status line background, for the segments' arrows:
+  # "none,bg=colour0" -> colour0
+  status_bg=$(tmux show-options -gv status-style | sed -n 's/.*bg=\([^,]*\).*/\1/p')
+  status_bg=${status_bg:-default}
+  # The agent line: one powerline segment per agent, colored by its status,
+  # like "[✓ claude ][◐ codex ]".
   while IFS=$'\t' read -r status label addr; do
     if [[ -z $addr ]]; then
       continue
     fi
     machine=$(machine_of "$addr")
-    emoji=$(emoji_of "$machine")
-    if [[ $status == - ]]; then
-      labels+="$addr"$'\t'"${emoji:+$emoji }$label"$'\n'
-    else
-      status_line+="$(color "$status")$(glyph "$status")#[default] ${emoji:+$emoji }$label  "
-      labels+="$addr"$'\t'"${emoji:+$emoji }$(glyph "$status") $label"$'\n'
+    terminals+="$addr"$'\t'"$status"$'\t'"$label"$'\t'"$(emoji_of "$machine")"$'\n'
+    if [[ $status != - ]]; then
+      style=$(segment_style "$status")
+      status_line+="#[$style] $(glyph "$status") $label #[fg=${style#*,bg=},bg=$status_bg]"
     fi
   done <<< "$table"
 
@@ -210,52 +228,97 @@ status_once() {
     for machine in $(hc machine ls --json | jq --raw-output '.machines[] | select(.state != "connected") | .name'); do
       if grep -qx -- "$machine" <<< "$pane_machines"; then
         emoji=$(emoji_of "$machine")
-        status_line+="#[fg=red]⚠ ${emoji:+$emoji }$machine unreachable#[default]  "
+        status_line+="#[fg=colour15,bg=colour1] ${emoji:+$emoji }$machine unreachable #[fg=colour1,bg=$status_bg]"
       fi
     done
   fi
 
   tmux set-option -g @hc_status "$status_line"
 
-  # Name each window that shows hc terminals after them, like "🍞 ◐ claude 🍞 zsh".
-  # The first input is the labels ("<address>\t<label>"), the second is every
-  # pane ("<window>\t<address>"), which tmux lists window by window.
-  local window label
+  # Name each window that shows hc terminals after them: the box's emoji, the
+  # most urgent agent status, then each terminal's label, like
+  # "🍞 ✓ claude, zsh". The tab number takes that status's color, through the
+  # window's @hc_style.
+  #
+  # The first input is the terminals ("<address>\t<status>\t<label>\t<emoji>"),
+  # the second is every pane ("<window>\t<address>"), which tmux lists window
+  # by window. The output is "<window>\t<status>\t<name>".
+  local window name
+  tmux list-windows -a -F '#{window_id}' | while read -r window; do
+    tmux set-option -w -u -t "$window" @hc_style
+  done
   tmux list-panes -a -F '#{window_id}	#{@hc_addr}' |
     awk -F'\t' '
+      function flush() {
+        if (window != "") {
+          print window "\t" best "\t" emoji (glyph[best] != "" ? glyph[best] " " : "") names
+        }
+      }
+      BEGIN {
+        split("blocked error done working idle", order, " ")
+        for (i in order) {
+          rank[order[i]] = i
+        }
+        glyph["blocked"] = "●"; glyph["error"] = "✗"; glyph["done"] = "✓"
+        glyph["working"] = "◐"; glyph["idle"] = "○"
+      }
       NR == FNR {
-        label[$1] = $2
+        status[$1] = $2
+        label[$1] = $3
+        emoji_of[$1] = $4
         next
       }
       !($2 in label) {
         next
       }
       $1 != window {
-        if (window != "") {
-          print window "\t" name
-        }
+        flush()
         window = $1
-        name = label[$2]
-        next
+        best = "-"
+        names = ""
+        emoji = emoji_of[$2] != "" ? emoji_of[$2] " " : ""
       }
       {
-        name = name " " label[$2]
-      }
-      END {
-        if (window != "") {
-          print window "\t" name
+        names = names (names == "" ? "" : ", ") label[$2]
+        if ((status[$2] in rank) && (!(best in rank) || rank[status[$2]] < rank[best])) {
+          best = status[$2]
         }
       }
-    ' <(printf '%s' "$labels") - |
-    while IFS=$'\t' read -r window label; do
-      tmux rename-window -t "$window" "$label"
+      END {
+        flush()
+      }
+    ' <(printf '%s' "$terminals") - |
+    while IFS=$'\t' read -r window status name; do
+      tmux rename-window -t "$window" "$name"
+      case $status in
+        blocked | error | done | working)
+          tmux set-option -w -t "$window" @hc_style "$(segment_style "$status")"
+          ;;
+      esac
     done
 
   tmux refresh-client -S 2> /dev/null || true
 }
 
-# Global, not local: referenced by an EXIT trap
-watch_lock=
+# Rewrite the theme's tab formats, once per server, so that a tab number takes
+# its window's @hc_style (an agent status color), and drop the divider between
+# the number and the name. Servers without hc keep the theme as it is.
+#
+#   #[<style>] #I <divider>#[<style>] #W
+#   -> #[<style>]#[#{@hc_style}] #I #[nobold,<style>] #W
+restyle_tabs() {
+  local option format
+  for option in window-status-format window-status-current-format; do
+    format=$(tmux show-options -gv "$option")
+    if [[ $format == *@hc_style* ]]; then
+      continue
+    fi
+    format=$(printf '%s' "$format" | sed \
+      -e 's/ #I [^#]*#\[/ #I #[nobold,/' \
+      -e 's/\(#\[[^]]*\]\) #I /\1#[#{@hc_style}] #I /')
+    tmux set-option -g "$option" "$format"
+  done
+}
 
 status_watch() {
   # One watcher per tmux server, ending when its server does.
@@ -279,6 +342,7 @@ status_watch() {
 
   tmux set-option -g status 2
   tmux set-option -g 'status-format[1]' '#[align=left] #{E:@hc_status}'
+  restyle_tabs
   status_once || true
 
   # Redraw on every hc event, and every 2 s for seen changes and for machines
@@ -370,25 +434,51 @@ attach() {
 
 pick() {
   local picked addr status _label info title folder machine
-  # One line per agent: its address (hidden, for after the pick), then status,
-  # machine, title and folder. `hc ls` has no titles, so ask each terminal.
-  picked=$(rows |
-    while IFS=$'\t' read -r status _label addr; do
-      if [[ $status == - || -z $addr ]]; then
-        continue
-      fi
-      info=$(hc get "$addr" 2> /dev/null) || continue
-      # Agents put a spinner or a mark in front of the title:
-      # "✳ Fix the parser" -> "Fix the parser"
-      title=$(jq --raw-output '.title // .name // .agent // "" | sub("^[^[:alnum:]]+ "; "")' <<< "$info")
-      # Where it is now: /pay/home/jez/sorbet -> ~/sorbet
-      folder=$(jq --raw-output '.foreground.cwd // .cwd // "" | sub("^(/pay)?/home/[^/]+"; "~")' <<< "$info")
-      machine=$(machine_of "$addr")
-      printf '%s\t%b%s %-7s\e[0m\t%s\t%s\t%s\n' "$addr" "$(ansi_color "$status")" "$(glyph "$status")" "$status" \
-        "$(emoji_of "$machine")${machine:+ }${machine:-here}" "$title" "$folder"
+  local -a addrs=() folders=() statuses=() boxes=() titles=()
+  # `hc ls` has no titles or current folders, so ask each agent's terminal.
+  while IFS=$'\t' read -r status _label addr; do
+    if [[ $status == - || -z $addr ]]; then
+      continue
+    fi
+    info=$(hc get "$addr" 2> /dev/null) || continue
+    # Where it is now: /pay/home/jez/sorbet -> ~/sorbet
+    folder=$(jq --raw-output '.foreground.cwd // .cwd // "" | sub("^(/pay)?/home/[^/]+"; "~")' <<< "$info")
+    # Agents put a spinner or a mark in front of the title:
+    # "✳ Fix the parser" -> "Fix the parser"
+    title=$(jq --raw-output '.title // .name // .agent // "" | sub("^[^[:alnum:]]+ "; "")' <<< "$info")
+    machine=$(machine_of "$addr")
+    addrs+=("$addr")
+    folders+=("$folder")
+    statuses+=("$status")
+    boxes+=("${machine:-here}")
+    titles+=("$title")
+  done < <(rows)
+  if [[ ${#addrs[@]} -eq 0 ]]; then
+    tmux display-message 'no agents'
+    exit 0
+  fi
+
+  # Pad the columns to the widest entry (or heading). Each line starts with
+  # the address, hidden from view, for after the pick.
+  local i w_folder=6 w_status=6 w_box=3
+  for i in "${!addrs[@]}"; do
+    if [[ ${#folders[i]} -gt $w_folder ]]; then w_folder=${#folders[i]}; fi
+    if [[ ${#statuses[i]} -gt $w_status ]]; then w_status=${#statuses[i]}; fi
+    if [[ ${#boxes[i]} -gt $w_box ]]; then w_box=${#boxes[i]}; fi
+  done
+  picked=$(
+    for i in "${!addrs[@]}"; do
+      # %b: the color escape; the glyph and status after it, padded.
+      printf '%s\t%-*s  %b%s %-*s\e[0m  %-*s  %s\n' "${addrs[i]}" \
+        "$w_folder" "${folders[i]}" \
+        "$(ansi_color "${statuses[i]}")" "$(glyph "${statuses[i]}")" "$w_status" "${statuses[i]}" \
+        "$w_box" "${boxes[i]}" \
+        "${titles[i]}"
     done |
-    fzf --ansi --delimiter='\t' --with-nth=2.. --no-sort --reverse --prompt='agent> ') || exit 0
-  # "<address>\t<status>\t..." -> "<address>"
+      fzf --ansi --delimiter='\t' --with-nth=2 --no-sort --reverse --prompt='agent> ' \
+        --header="$(printf '%-*s    %-*s  %-*s  %s' "$w_folder" Folder "$w_status" Status "$w_box" Box Title)"
+  ) || exit 0
+  # "<address>\t<columns>" -> "<address>"
   addr=${picked%%$'\t'*}
 
   local pane
@@ -468,7 +558,7 @@ unread() {
   addr=$(active_address)
   if [[ -n $addr ]]; then
     # shellcheck disable=SC2016 # $addr is a jq variable
-    update_seen 'del(.[$addr])' --arg addr "$addr"
+    update_seen '.[$addr] = "unread"' --arg addr "$addr"
   fi
   status_once
 }
