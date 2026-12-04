@@ -118,7 +118,11 @@ run_bg() {
 #
 #   read_json <file>
 read_json() {
-  jq --slurp 'add // {}' "$state/$1" 2> /dev/null || echo '{}'
+  if [[ -s $state/$1 ]]; then
+    cat "$state/$1"
+  else
+    echo '{}'
+  fi
 }
 
 # Several hooks can update seen.json at once. Each writes a whole new file
