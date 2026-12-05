@@ -61,15 +61,13 @@ Everything multimux does goes through the laptop's hc, which reaches the other m
   - `adopt-split` runs after every split: if the pane split from shows an hc terminal, it replaces the new pane's shell with `attach --like`, a new hc shell on that machine, in that terminal's current folder.
   - `seen` and `unread` track which finished turns you've looked at, in `~/.local/state/multimux/seen.json`.
   - `machine add` and `machine label` keep each machine's label in `labels.json`, next to it.
-- **`tmux/multimux.conf`**: the hooks (seen, splits, resurrect) and the status watcher. It applies only in tmux servers named `multimux` or `multimux-<name>`, and loads your `~/.config/multimux/tmux.conf` for key bindings.
-- **tmux-resurrect** (optional): restores the tmux layout after the laptop restarts. multimux tells resurrect to turn each saved `hc attach` back into an attach pane. Each multimux server keeps its own saves, in `~/.local/share/tmux/resurrect-<server>`, and the status watcher saves every minute and restores when the server starts. That replaces tmux-continuum there, which saves and restores in only one tmux server at a time. The `multimux-tmux` process name keeps continuum in other tmux servers from counting multimux servers, so it carries on in them as before.
-- **Pane titles must not be empty** for resurrect to restore panes correctly: its saves are tab-separated, and an empty title shifts every later field, losing the pane's folder and program. If your prompt clears the title, `set -g allow-set-title off` keeps tmux's default title instead.
+- **`tmux/multimux.conf`**: the hooks (seen, splits) and the status watcher. It applies only in tmux servers named `multimux` or `multimux-<name>`, and loads your `~/.config/multimux/tmux.conf` for key bindings.
 
 ## What happens when…
 
 - **The laptop sleeps or loses the network:** programs on the other machines keep running. Attach panes show "can't reach …; retrying", the agent line shows the machine as unreachable, and both recover when hc reconnects.
 - **A machine reboots:** its hc server starts at boot and brings back kept terminals: shells as fresh shells, and agents through their resume command. The laptop's panes reattach. Unsaved state inside a program (an editor buffer, a running build) is lost; the conversation isn't.
-- **The laptop reboots:** starting `multimux` restores its last save, and resurrect turns each saved `hc attach` back into an attach pane.
+- **The laptop reboots:** the agents keep running on their machines, but the laptop's tmux layout is gone. Start `multimux` and open each agent again with `multimux pick`.
 
 ## Known gaps
 

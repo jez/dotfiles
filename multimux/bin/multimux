@@ -355,32 +355,6 @@ restyle_tabs() {
   done
 }
 
-# tmux-resurrect's saves for this server, in place of tmux-continuum's (see
-# multimux.conf): restore the last save if the server has just started, then
-# save every minute until the server is gone.
-#
-#   resurrect_loop <server pid>
-resurrect_loop() {
-  local server_pid=$1 restore save dir started
-  # resurrect.tmux loads after multimux.conf; give it a moment to say where
-  # its scripts are.
-  sleep 1
-  restore=$(tmux show-options -gqv @resurrect-restore-script-path)
-  save=$(tmux show-options -gqv @resurrect-save-script-path)
-  dir=$(tmux show-options -gqv @resurrect-dir)
-  if [[ -z $save ]]; then
-    return
-  fi
-  started=$(tmux display-message -p '#{start_time}')
-  if [[ -n $restore && -e $dir/last && $started -gt $(($(date +%s) - 10)) ]]; then
-    "$restore" > /dev/null 2>&1 || true
-  fi
-  while sleep 60; do
-    kill -0 "$server_pid" 2> /dev/null || return 0
-    "$save" quiet > /dev/null 2>&1 || true
-  done
-}
-
 status_watch() {
   if [[ -z ${TMUX:-} ]]; then
     echo "multimux: status --watch runs inside tmux" >&2
@@ -409,7 +383,6 @@ status_watch() {
   tmux set-option -g 'status-format[1]' '#[align=left] #{E:@hc_status}'
   restyle_tabs
   status_once || true
-  resurrect_loop "$server_pid" &
 
   # Redraw on every hc event, and every 2 s for seen changes and for machines
   # that come back.
@@ -730,11 +703,7 @@ case ${1:-open} in
       exit 1
     fi
     # multimux open -> multimux; multimux open demo -> multimux-demo
-    #
-    # The tmux server keeps the name it's started with, multimux-tmux, which
-    # tmux-continuum doesn't count as a tmux server: in other servers, it
-    # keeps saving and restoring as if multimux servers weren't there.
-    exec -a multimux-tmux tmux -L "multimux${2:+-$2}" new-session -A -s main
+    exec tmux -L "multimux${2:+-$2}" new-session -A -s main
     ;;
   attach)
     if [[ $# -eq 2 ]]; then
