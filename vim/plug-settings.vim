@@ -263,7 +263,21 @@ set fillchars+=vert:│
 hi VertSplit ctermbg=NONE guibg=NONE
 " }}}
 " ----- airblade/vim-gitgutter settings ----- {{{
+" Give the sign column the line numbers' colors. gitgutter used to do this
+" itself (g:gitgutter_override_sign_column_highlight, removed upstream), and
+" redid it whenever the colorscheme or 'background' changed.
 hi clear SignColumn
+hi! link SignColumn LineNr
+augroup gitgutterSignColumn
+  au!
+  au ColorScheme * hi! link SignColumn LineNr
+augroup END
+
+" Keep the hunk preview in a split below, and hunk jumps quiet, as before the
+" update to upstream gitgutter (which defaults to a floating preview and a
+" "Hunk 2 of 7" message).
+let g:gitgutter_preview_win_floating = 0
+let g:gitgutter_show_msg_on_hunk_jumping = 0
 
 nnoremap <leader>ht :GitGutterLineHighlightsToggle<CR>
 nnoremap <leader>hm :let g:gitgutter_diff_base = 'master'<CR>:e<CR>
