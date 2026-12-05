@@ -18,7 +18,7 @@
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 eval "$(/opt/homebrew/bin/brew shellenv)"
 
-brew install git hub coreutils rcm neovim fzf fd tree rg fastmod tmux tree wget htop ctags watch
+brew install git hub coreutils gnu-sed rcm neovim fzf fd tree rg fastmod tmux tree wget htop ctags watch
 brew install --cask iterm2 spotify firefox karabiner-elements maestral
 brew install --cask amethyst tailscale
 
