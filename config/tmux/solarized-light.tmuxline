@@ -1,8 +1,10 @@
 # This tmux statusbar config was created by tmuxline.vim
 # on Thu, 04 Jun 2015
 
-set -g message-command-style "fg=colour7,bg=colour14"
-set -g message-style "fg=colour7,bg=colour14"
+# fill: paint the whole line, or the tab bar shows through after the
+# prompt or message (in tmux 3.8, bg alone leaves it).
+set -g message-command-style "fg=colour7,bg=colour14,fill=colour14"
+set -g message-style "fg=colour7,bg=colour14,fill=colour14"
 set -g pane-active-border-style "fg=$TMUXLINE_ACCENT_COLOR"
 set -g pane-border-style "fg=colour14"
 # Popups (prefix a) in the terminal's own colors, rather than tmux's dark
