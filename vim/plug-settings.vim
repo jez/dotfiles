@@ -398,9 +398,38 @@ let g:grepper.quickfix = 0
 " let g:grepper.dir = 'repo,filecwd'
 let g:grepper.dir = 'filecwd'
 
-" Launch grepper with operator support
-nmap s <plug>(GrepperOperator)
-xmap s <plug>(GrepperOperator)
+" Launch grepper with operator support.
+"
+" Grepper's operator searches for whatever the motion covered, even nothing.
+" A stray `s` in an empty buffer once ran `rg --vimgrep -- ''`, which matches
+" every line of every file under the cwd, and nvim used up all the memory
+" collecting them until the laptop froze. So skip a query that's empty or only
+" whitespace, and hand anything else to GrepperOperator as is (it reads the
+" same '[ and '] marks).
+function! s:GrepperOperatorUnlessEmpty(type) abort
+  let regsave = getreg('"', 1, 1)
+  let regtype = getregtype('"')
+  let selsave = &selection
+  let &selection = 'inclusive'
+  if a:type =~? 'v'
+    silent execute "normal! gvy"
+  elseif a:type ==# 'line'
+    silent execute "normal! '[V']y"
+  else
+    silent execute "normal! `[v`]y"
+  endif
+  let &selection = selsave
+  let query = @@
+  call setreg('"', regsave, regtype)
+
+  if query =~# '^\_s*$'
+    echo 'grepper: not searching for an empty query'
+    return
+  endif
+  call GrepperOperator(a:type)
+endfunction
+nnoremap <silent> s :set opfunc=<SID>GrepperOperatorUnlessEmpty<CR>g@
+xnoremap <silent> s :<C-u>call <SID>GrepperOperatorUnlessEmpty(visualmode())<CR>
 
 nnoremap <leader>a :Grepper<CR>
 nnoremap <leader>* :Grepper -cword -noprompt<CR>
