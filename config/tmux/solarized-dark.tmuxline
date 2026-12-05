@@ -5,6 +5,10 @@ set -g message-command-style "fg=colour7,bg=colour11"
 set -g message-style "fg=colour7,bg=colour11"
 set -g pane-active-border-style "fg=$TMUXLINE_ACCENT_COLOR"
 set -g pane-border-style "fg=colour11"
+# Popups (prefix a) in the terminal's own colors, rather than tmux's dark
+# gray, with a border like the panes'. (-q: tmux before 3.3 has no popups.)
+set -gq popup-style "bg=default,fg=default"
+set -gq popup-border-style "fg=colour11"
 set -g status "on"
 set -g status-justify "left"
 set -g status-left "#[fg=colour7,bg=$TMUXLINE_ACCENT_COLOR] #S #[fg=$TMUXLINE_ACCENT_COLOR,bg=colour0,nobold,nounderscore,noitalics] "
