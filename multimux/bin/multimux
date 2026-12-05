@@ -415,6 +415,11 @@ status_watch() {
 attach() {
   local addr=$1 info outcome name cwd argv=() word key exit_code new
   tmux set-option -p -t "$TMUX_PANE" @hc_addr "$addr"
+  # Opening a terminal in a pane that's in view counts as looking at it, as
+  # focusing one does. None of the focus hooks fire for a pane that starts in
+  # view (pick's new window, new), and until the line above this pane had no
+  # address for them to find. In the background, so the viewer starts at once.
+  seen "$TMUX_PANE" > /dev/null 2>&1 &
 
   while true; do
     hc attach "$addr" || true
@@ -642,9 +647,20 @@ pick_machine() {
   echo "${picked%%$'\t'*}"
 }
 
+# Mark the finished turn of the active pane's terminal as looked at. With a
+# pane, mark that pane's instead, but only when it's in view: the active pane
+# of its session's active window, in a session that a client shows.
+#
+#   seen [<pane>]
 seen() {
-  local addr turn
-  addr=$(active_address)
+  local pane=${1:-} addr turn
+  if [[ -z $pane ]]; then
+    addr=$(active_address)
+  elif [[ $(tmux display-message -p -t "$pane" '#{pane_active}#{window_active}#{?session_attached,1,0}') == 111 ]]; then
+    addr=$(tmux display-message -p -t "$pane" '#{@hc_addr}')
+  else
+    return
+  fi
   if [[ -z $addr ]]; then
     return
   fi
