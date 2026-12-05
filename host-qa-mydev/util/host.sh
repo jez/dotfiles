@@ -33,11 +33,8 @@ export HOMEBREW_TEMP="$TMPDIR"
 
 export DEV_AGENT_ALLOW_MINT_TYPECHECK=1
 
-export GH_CONFIG_DIR=/home/jez/.config/gh
-if [[ -r ~/.local/state/secrets/github-token ]]; then
-  export GH_TOKEN="$(< ~/.local/state/secrets/github-token)"
-fi
-export GH_HOST=github.com
+# gh's setup for github.com (GH_TOKEN and friends) is in host.zshenv, so that
+# non-interactive zsh gets it too.
 
 # hub's own config only has a token for git.corp.stripe.com. For github.com,
 # hub-unlock asks for a password to decrypt a write token (in github.com repos
