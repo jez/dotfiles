@@ -429,8 +429,12 @@ attach() {
       live)
         echo "[detached from $addr; reattaching in 2 s, ctrl-c to stop]"
         ;;
-      not_found | machine_unknown)
+      not_found)
         outcome=gone
+        break
+        ;;
+      machine_unknown)
+        outcome='gone (machine unknown)'
         break
         ;;
       finished)
@@ -462,6 +466,14 @@ attach() {
   esac
   if [[ $outcome == finished && $exit_code == 0 ]]; then
     tmux set-option -p -u -t "$TMUX_PANE" @hc_addr
+    return
+  fi
+  # A removed terminal has no argv left to rerun, so closing the pane is the
+  # only choice: close it without asking, and say why in the status line,
+  # since the pane disappears.
+  if [[ $outcome == gone* ]]; then
+    tmux set-option -p -u -t "$TMUX_PANE" @hc_addr
+    tmux display-message "multimux: $addr $outcome; closed its pane"
     return
   fi
   echo "[$addr ${name:+($name) }$outcome, exit $exit_code]"
