@@ -49,7 +49,9 @@ Commands:
             kept on this machine, and needn't be unique.
 
 Status, as each agent reports it:
-  ● blocked: needs you (a permission prompt, a question, a login)
+  ● blocked: needs you (a permission prompt, a question, a login), or an
+             agent that hasn't reported a status yet, like Claude Code
+             asking whether to trust a folder
   ✗ error: its turn failed
   ✓ done: finished a turn that you haven't looked at
   ◐ working
@@ -145,16 +147,23 @@ update_json() {
 #     status, name, address, machine label
 #
 # The status is empty for terminals that don't report one (shells, editors).
-# The name is the terminal's own, else its program's: box1/t1 running claude
-# -> claude.
+# An agent program that hasn't reported one yet shows as blocked: agents
+# report through hooks, and Claude Code runs none until you answer its
+# prompt to trust the folder. The name is the terminal's own, else its
+# program's: box1/t1 running claude -> claude.
 rows() {
   hc ls --json | jq --raw-output --argjson seen "$(read_json seen.json)" --argjson labels "$(read_json labels.json)" '
+    # Agent programs, by the name hc gives a terminal that has reported no
+    # status: its foreground program (claude, zsh, nvim).
+    def agent_program:
+      .agent | IN("claude", "codex", "pi", "gemini", "opencode", "amp", "cursor-agent", "droid");
     # Whether a done turn has been looked at decides what it shows as:
     #   done, turn 12, seen at turn 12 -> idle
     #   done, turn 13, seen at turn 12 -> done
     #   any status, seen "unread"      -> done (until it is looked at again)
     def status:
-      if .status != null and $seen[.address] == "unread" then "done"
+      if .status == null and .state == "live" and agent_program then "blocked"
+      elif .status != null and $seen[.address] == "unread" then "done"
       elif .status == "done" and (.turn // 0) <= ($seen[.address] // -1) then "idle"
       else .status // ""
       end;

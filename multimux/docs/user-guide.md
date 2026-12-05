@@ -71,7 +71,7 @@ Put your bindings in `~/.config/multimux/tmux.conf`, which loads only in multimu
 
 ## Everyday things
 
-- **Start an agent on a machine:** pick the machine (prefix N), `cd` somewhere, run `claude`. It shows up on the agent line once it reports a status.
+- **Start an agent on a machine:** pick the machine (prefix N), `cd` somewhere, run `claude`. It shows up on the agent line as soon as it starts.
 - **Leave it:** close the pane or the tab, or detach from tmux. The agent keeps running on its machine; the agent picker (prefix a) brings it back.
 - **When a program exits:** the pane closes if it was a shell or the program exited cleanly. If it failed, the pane offers to run it again (r).
 - **After a machine reboots:** nothing to do. Agents come back in the same conversation and folder, and panes reattach.
@@ -88,6 +88,8 @@ The second status line lists every agent on every machine, those needing you fir
 | ✓    | green  | done: finished a turn you haven't seen                               |
 | ◐    | yellow | working                                                              |
 | ○    | gray   | idle, including an agent that hasn't had a prompt yet                |
+
+An agent that hasn't reported any status yet also shows as blocked. Agents report through hooks, and Claude Code runs none until you answer its "trust this folder?" prompt, so this is usually that prompt. multimux recognizes agents by program name: `claude`, `codex`, `pi`, `gemini`, `opencode`, `amp`, `cursor-agent` and `droid`.
 
 A machine that can't be reached shows as a red "unreachable" segment until it's back.
 
