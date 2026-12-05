@@ -515,9 +515,22 @@ adopt_split() {
   fi
 }
 
+# pick runs in a popup, which closes as soon as it exits. So say why there's
+# nothing to pick, and keep the popup open until a key is pressed.
+#
+#   pick_nothing <message>
+pick_nothing() {
+  echo "$1"
+  read -r -s -n1 -p 'any key: close ' || true
+  exit 0
+}
+
 pick() {
-  local picked addr status _name _machine_label info title folder machine
+  local table picked addr status _name _machine_label info title folder machine
   local -a addrs=() folders=() statuses=() boxes=() titles=()
+  if ! table=$(rows); then
+    pick_nothing "hc didn't answer: try \`hc ls\`"
+  fi
   # `hc ls` has no titles or current folders, so ask each agent's terminal.
   while IFS=$sep read -r status _name addr _machine_label; do
     if [[ -z $status || -z $addr ]]; then
@@ -536,10 +549,9 @@ pick() {
     statuses+=("$status")
     boxes+=("${machine:-here}")
     titles+=("$title")
-  done < <(rows)
+  done <<< "$table"
   if [[ ${#addrs[@]} -eq 0 ]]; then
-    tmux display-message 'no agents'
-    exit 0
+    pick_nothing 'No agents on any machine hc can reach.'
   fi
 
   # Pad the columns to the widest entry (or heading). Each line starts with
