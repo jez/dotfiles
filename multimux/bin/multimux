@@ -245,7 +245,12 @@ status_once() {
       .machines[] | select(.state != "connected") | [.name, $labels[.name] // ""] | @tsv')
   fi
 
-  tmux set-option -g @hc_status "$status_line"
+  # Every set-option redraws every client in full, even one that leaves the
+  # value as it was. This runs every 2 s, and redrawing the whole screen that
+  # often made typing lag in iTerm2. So only set what changed.
+  if [[ $status_line != "$(tmux show-options -gqv @hc_status)" ]]; then
+    tmux set-option -g @hc_status "$status_line"
+  fi
 
   # Name each window that shows hc terminals after them: the label of its
   # first hc pane's machine, the most urgent agent status, then each
@@ -253,16 +258,18 @@ status_once() {
   # status's color, through the window's @hc_style.
   #
   # The first input is the terminals ("<address> <status> <name> <machine
-  # label>"), the second is every pane ("<window> <address>"), which tmux
-  # lists window by window, both $sep-separated. The output is a line for
-  # every window, "<window> <status> <window name>", where the window name
-  # is empty for windows without hc terminals.
-  local window window_name
-  tmux list-panes -a -F "#{window_id}$sep#{@hc_addr}" |
+  # label>"), the second is every pane ("<window> <address> <current window
+  # name> <current @hc_style>"), which tmux lists window by window, both
+  # $sep-separated. The output is a line for every window, "<window> <status>
+  # <window name> <current window name> <current @hc_style>", where the
+  # window name is empty for windows without hc terminals. The current values
+  # let the loop below skip tmux commands that would change nothing.
+  local window window_name current_name current_style new_style
+  tmux list-panes -a -F "#{window_id}$sep#{@hc_addr}$sep#{window_name}$sep#{@hc_style}" |
     awk -F "$sep" -v OFS="$sep" '
       function flush() {
         if (window != "") {
-          print window, best, (names == "" ? "" : prefix (best in glyph ? glyph[best] " " : "") names)
+          print window, best, (names == "" ? "" : prefix (best in glyph ? glyph[best] " " : "") names), current_name, current_style
         }
       }
       BEGIN {
@@ -282,6 +289,8 @@ status_once() {
       $1 != window {
         flush()
         window = $1
+        current_name = $3
+        current_style = $4
         best = ""
         names = ""
       }
@@ -301,19 +310,26 @@ status_once() {
         flush()
       }
     ' <(printf '%s' "$terminals") - |
-    while IFS=$sep read -r window status window_name; do
-      if [[ -n $window_name ]]; then
+    while IFS=$sep read -r window status window_name current_name current_style; do
+      if [[ -n $window_name && $window_name != "$current_name" ]]; then
         tmux rename-window -t "$window" "$window_name"
       fi
       # Idle (and no status) leaves the tab number plain.
       case $status in
         blocked | error | done | working)
-          tmux set-option -w -t "$window" @hc_style "$(segment_style "$status")"
+          new_style=$(segment_style "$status")
           ;;
         *)
-          tmux set-option -w -u -t "$window" @hc_style
+          new_style=''
           ;;
       esac
+      if [[ $new_style == "$current_style" ]]; then
+        continue
+      elif [[ -n $new_style ]]; then
+        tmux set-option -w -t "$window" @hc_style "$new_style"
+      else
+        tmux set-option -w -u -t "$window" @hc_style
+      fi
     done
 
   tmux refresh-client -S 2> /dev/null || true
