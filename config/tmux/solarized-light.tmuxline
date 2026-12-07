@@ -26,9 +26,9 @@ set -g status-right-style "none"
 set -g status-style "none,bg=colour7"
 setw -g window-status-activity-style "none,fg=$TMUXLINE_ACCENT_COLOR,bg=colour7"
 # The tab after the focused one, and its status color: the focused tab's
-# closing arrow points into that color, and that tab draws a space where
-# its opening arrow goes, so the two segments meet without the bar's
-# color between them. Windows are renumbered when one closes, so the
+# closing arrow points into that color, and that tab leaves out its
+# opening arrow, so the two segments meet without the bar's color between
+# them, and pads its name with a space instead, to keep its width. Windows are renumbered when one closes, so the
 # next tab is the one numbered after the active window.
 set -g @tab_after_active "#{e|==:#{window_index},#{e|+:#{active_window_index},1}}"
 set -g @tab_next_bg "#{W:#{?#{E:@tab_after_active},#{@hc_bg},},}"
@@ -38,7 +38,7 @@ set -g @tab_next_bg "#{W:#{?#{E:@tab_after_active},#{@hc_bg},},}"
 # tmuxline drew it, with a space where that segment's first arrow goes, so
 # that tabs keep their width.
 setw -g window-status-current-format "#[fg=colour7,bg=#{?@hc_bg,#{@hc_bg},colour14},nobold,nounderscore,noitalics]#[fg=#{?@hc_fg,#{@hc_fg},colour7},bg=#{?@hc_bg,#{@hc_bg},colour14}] #I #{?@hc_bg,#[fg=#{@hc_bg}#,bg=colour14#,nobold],#[fg=colour7#,bg=colour14]}#[fg=colour7,bg=colour14] #W #[fg=colour14,bg=#{?#{E:@tab_next_bg},#{E:@tab_next_bg},colour7},nobold,nounderscore,noitalics]"
-setw -g window-status-format "#{?@hc_bg,#[fg=colour7#,bg=#{@hc_bg}]#{?#{E:@tab_after_active}, ,}#[fg=#{@hc_fg}#,bg=#{@hc_bg}] #I #[fg=#{@hc_bg}#,bg=colour7#,nobold],#[fg=colour14#,bg=colour7]  #I #[fg=colour14#,bg=colour7]}#[fg=colour14,bg=colour7] #W  "
+setw -g window-status-format "#{?@hc_bg,#[fg=colour7#,bg=#{@hc_bg}]#{?#{E:@tab_after_active},,}#[fg=#{@hc_fg}#,bg=#{@hc_bg}] #I #[fg=#{@hc_bg}#,bg=colour7#,nobold],#[fg=colour14#,bg=colour7]  #I #[fg=colour14#,bg=colour7]}#[fg=colour14,bg=colour7] #W  #{?#{&&:#{@hc_bg},#{E:@tab_after_active}}, ,}"
 setw -g window-status-separator ""
 setw -g window-status-style "none,fg=colour14,bg=colour7"
 
