@@ -532,58 +532,90 @@ adopt_split() {
   fi
 }
 
-# pick runs in a popup, which closes as soon as it exits. So say why there's
-# nothing to pick, and keep the popup open until a key is pressed.
-#
-#   pick_nothing <message>
-pick_nothing() {
-  echo "$1"
-  read -r -s -n1 -p 'any key: close ' || true
-  exit 0
-}
-
-pick() {
-  local table picked addr status _name _machine_label info title machine
-  local -a addrs=() statuses=() boxes=() titles=()
+# The lines that pick shows: a heading, then one for each agent, each
+# starting with its address, hidden from view, for after the pick. When
+# there's nothing to pick, the heading says why: pick runs in a popup, which
+# closes as soon as it exits, and fzf keeps it open until escape.
+pick_lines() {
+  local table status _name addr _machine_label tmp file title machine i=0
+  local -a files=() asked=() addrs=() statuses=() boxes=() titles=()
   if ! table=$(rows); then
-    pick_nothing "hc didn't answer: try \`hc ls\`"
+    printf '\t%s\n' "hc didn't answer: try \`hc ls\`"
+    return
   fi
   # `hc ls` has no titles, so ask each agent's terminal.
+  # Ask them all at once: each one on another machine is a round trip there.
+  # A terminal that doesn't answer gets null.
+  #
+  # TODO: once `hc ls --json` has each terminal's title, rows() can print it
+  # (without the spinner or mark), and the rest of this function is just the
+  # padding and printing below, over the table: no `hc get`, no temporary
+  # files, and no waiting on the slowest machine.
+  tmp=$(mktemp -d)
   while IFS=$sep read -r status _name addr _machine_label; do
     if [[ -z $status || -z $addr ]]; then
       continue
     fi
-    info=$(hc get "$addr" 2> /dev/null) || continue
-    # Agents put a spinner or a mark in front of the title:
-    # "✳ Fix the parser" -> "Fix the parser"
-    title=$(jq --raw-output '.title // .name // .agent // "" | sub("^[^[:alnum:]]+ "; "")' <<< "$info")
+    file=$tmp/${#files[@]}.json
+    files+=("$file")
+    asked+=("$status")
+    { hc get "$addr" 2> /dev/null || echo null; } > "$file" &
+  done <<< "$table"
+  wait
+  # A line for each terminal asked, in order: "<address>$sep<title>", or an
+  # empty one for a terminal that didn't answer.
+  while IFS=$sep read -r addr title; do
+    status=${asked[i]}
+    i=$((i + 1))
+    if [[ -z $addr ]]; then
+      continue
+    fi
     machine=$(machine_of "$addr")
     addrs+=("$addr")
     statuses+=("$status")
     boxes+=("${machine:-here}")
     titles+=("$title")
-  done <<< "$table"
+  done < <(
+    if [[ ${#files[@]} -gt 0 ]]; then
+      jq --raw-output --arg sep "$sep" '
+        # Agents put a spinner or a mark in front of the title:
+        # "✳ Fix the parser" -> "Fix the parser"
+        def title: .title // .name // .agent // "" | sub("^[^[:alnum:]]+ "; "");
+        if . == null then "" else [.address, title] | join($sep) end' "${files[@]}"
+    fi
+  )
+  rm -rf "$tmp"
   if [[ ${#addrs[@]} -eq 0 ]]; then
-    pick_nothing 'No agents on any machine hc can reach.'
+    printf '\t%s\n' 'No agents on any machine hc can reach.'
+    return
   fi
 
-  # Pad the columns to the widest entry (or heading). Each line starts with
-  # the address, hidden from view, for after the pick.
+  # Pad the columns to the widest entry (or heading).
   local i w_status=6 w_box=3
   for i in "${!addrs[@]}"; do
     if [[ ${#statuses[i]} -gt $w_status ]]; then w_status=${#statuses[i]}; fi
     if [[ ${#boxes[i]} -gt $w_box ]]; then w_box=${#boxes[i]}; fi
   done
+  printf '\t  %-*s  %-*s  %s\n' "$w_status" Status "$w_box" Box Title
+  for i in "${!addrs[@]}"; do
+    # %b: the color escape; the glyph and status after it, padded.
+    printf '%s\t%b%s %-*s\e[0m  %-*s  %s\n' "${addrs[i]}" \
+      "$(ansi_color "${statuses[i]}")" "$(glyph "${statuses[i]}")" "$w_status" "${statuses[i]}" \
+      "$w_box" "${boxes[i]}" \
+      "${titles[i]}"
+  done
+}
+
+pick() {
+  local picked addr
+  # fzf shows the popup at once and fills it in as pick_lines prints, so
+  # nothing waits for the slowest machine to answer before the popup opens.
+  # Only fzf's status counts: a pick made while pick_lines is still printing
+  # ends pick_lines with SIGPIPE.
   picked=$(
-    for i in "${!addrs[@]}"; do
-      # %b: the color escape; the glyph and status after it, padded.
-      printf '%s\t%b%s %-*s\e[0m  %-*s  %s\n' "${addrs[i]}" \
-        "$(ansi_color "${statuses[i]}")" "$(glyph "${statuses[i]}")" "$w_status" "${statuses[i]}" \
-        "$w_box" "${boxes[i]}" \
-        "${titles[i]}"
-    done |
-      fzf --ansi --delimiter='\t' --with-nth=2 --no-sort --reverse --prompt='agent> ' \
-        --header="$(printf '  %-*s  %-*s  %s' "$w_status" Status "$w_box" Box Title)"
+    set +o pipefail
+    pick_lines |
+      fzf --ansi --delimiter='\t' --with-nth=2 --header-lines=1 --no-sort --reverse --prompt='agent> '
   ) || exit 0
   # "<address>\t<columns>" -> "<address>"
   addr=${picked%%$'\t'*}
