@@ -79,23 +79,29 @@ Put your bindings in `~/.config/multimux/tmux.conf`, which loads only in multimu
 
 ## Reading the status
 
-The second status line lists every agent on every machine, those needing you first:
+The second status line lists every agent on every machine, those needing you first, each in its status's color:
 
-| Mark | Color  | Meaning                                                              |
-|------|--------|----------------------------------------------------------------------|
-| ●    | red    | blocked: it needs you, at a permission prompt, a question or a login |
-| ✗    | red    | error: its turn failed                                               |
-| ✓    | green  | done: finished a turn you haven't seen                               |
-| ◐    | yellow | working                                                              |
-| ○    | gray   | idle, including an agent that hasn't had a prompt yet                |
+| Mark | Color             | Meaning                                                              |
+|------|-------------------|----------------------------------------------------------------------|
+| ●    | red               | blocked: it needs you, at a permission prompt, a question or a login |
+| ✗    | red               | error: its turn failed                                               |
+|      | green             | done: finished a turn you haven't seen                               |
+|      | yellow            | working                                                              |
+|      | like an idle tab  | idle, including an agent that hasn't had a prompt yet                |
 
 An agent that hasn't reported any status yet also shows as blocked. Agents report through hooks, and Claude Code runs none until you answer its "trust this folder?" prompt, so this is usually that prompt. multimux recognizes agents by program name: `claude`, `codex`, `pi`, `gemini`, `opencode`, `amp`, `cursor-agent` and `droid`.
 
 A machine that can't be reached shows as a red "unreachable" segment until it's back.
 
-Tabs that show hc terminals are named after them: the machine's label (from `multimux machine label`), the window's most urgent mark, then each terminal's agent or program, like `🍞 ✓ claude, zsh`. The tab number takes the mark's color, so tabs that need you stand out.
+Tabs that show hc terminals are named after them: the machine's label (from `multimux machine label`), the mark of the window's most urgent status (if it has one), then each terminal's agent or program, like `🍞 ● claude, zsh`. The tab number takes that status's color, so tabs that need you stand out.
 
-A ✓ turns into ○ once you focus its pane. `multimux unread` (prefix u) marks the focused one unread again.
+A done agent turns idle once you focus its pane. `multimux unread` (prefix u) marks the focused one unread again.
+
+### The theme
+
+multimux draws the agent line itself, in the colors of the theme's unfocused tabs (`window-status-style`) for idle agents. The rest is up to the theme's formats, through options that multimux keeps up to date:
+
+- `@hc_bg` and `@hc_fg`, on each window: the background and text colors of its most urgent agent's status, unset when it's idle or has no agent. The tab formats in these dotfiles' Solarized themes (`config/tmux/solarized-*.tmuxline`) draw the tab number as a powerline segment in them.
 
 ## Troubleshooting
 

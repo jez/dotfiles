@@ -48,14 +48,15 @@ Commands:
             short name for its tabs, like an emoji or a number. Labels are
             kept on this machine, and needn't be unique.
 
-Status, as each agent reports it:
-  ● blocked: needs you (a permission prompt, a question, a login), or an
-             agent that hasn't reported a status yet, like Claude Code
-             asking whether to trust a folder
-  ✗ error: its turn failed
-  ✓ done: finished a turn that you haven't looked at
-  ◐ working
-  ○ idle, including an agent that hasn't had a prompt yet
+Status, as each agent reports it, in its color on the agent line and
+the tab number:
+  ● blocked (red): needs you (a permission prompt, a question, a login),
+                   or an agent that hasn't reported a status yet, like
+                   Claude Code asking whether to trust a folder
+  ✗ error (red): its turn failed
+    done (green): finished a turn that you haven't looked at
+    working (yellow)
+    idle (like a tab): including an agent that hasn't had a prompt yet
 
 EOF
 }
@@ -112,9 +113,9 @@ run_bg() {
 
 # A JSON object kept in $state:
 #
-#   seen.json:   the turn number of each terminal when it was last looked at,
-#                or "unread" after prefix u, like {"box1/t3": 12, "t4": "unread"}
-#   labels.json: each machine's label, like {"box1": "🍞"}
+#   seen.json:    the turn number of each terminal when it was last looked
+#                 at, or "unread" after prefix u, like {"box1/t3": 12, "t4": "unread"}
+#   labels.json:  each machine's label, like {"box1": "🍞"}
 #
 # A missing or empty file counts as {}.
 #
@@ -181,51 +182,66 @@ rows() {
     | join($sep)' --arg sep "$sep"
 }
 
+# Only the two red statuses have a glyph, to tell them apart. The others go
+# by their color alone.
 glyph() {
+  case $1 in
+    blocked) printf '●' ;;
+    error)   printf '✗' ;;
+  esac
+}
+
+# The picker's glyphs: every status has one there, since it lists the
+# statuses as words in plain text rather than in colored segments.
+picker_glyph() {
   case $1 in
     blocked) printf '●' ;;
     error)   printf '✗' ;;
     done)    printf '✓' ;;
     working) printf '◐' ;;
     idle)    printf '○' ;;
-    *)       printf '?' ;; # a status word hc doesn't define
+    *)       printf ' ' ;; # a status word hc doesn't define
   esac
 }
 
-# A status as a colored segment of the agent line or a tab number, in the
-# Solarized palette of the tmuxline theme.
-segment_style() {
+# A status's colors on the agent line and the tab number, from the Solarized
+# palette: "<background> <text>", or nothing for idle (and no status), which
+# take an unfocused tab's colors. The text is light on red and dark on green
+# and yellow, whichever reads better. (Not colour15: the terminal's bright
+# white can be a gray.)
+status_colors() {
   case $1 in
-    blocked) printf 'fg=colour15,bg=colour1,bold' ;;
-    error)   printf 'fg=colour15,bg=colour1'      ;;
-    done)    printf 'fg=colour15,bg=colour2,bold' ;;
-    working) printf 'fg=colour0,bg=colour3'       ;;
-    *)       printf 'fg=colour7,bg=colour11'      ;;
+    blocked | error) printf 'colour1 colour7' ;;
+    done)            printf 'colour2 colour0' ;;
+    working)         printf 'colour3 colour0' ;;
   esac
 }
 
 # The same colors for fzf, as terminal escapes.
 ansi_color() {
   case $1 in
-    blocked) printf '\e[1;31m' ;;
-    error)   printf '\e[31m'   ;;
-    done)    printf '\e[1;32m' ;;
-    working) printf '\e[33m'   ;;
+    blocked | error) printf '\e[1;31m' ;;
+    done)            printf '\e[1;32m' ;;
+    working)         printf '\e[1;33m' ;;
   esac
 }
 
 # ----- commands --------------------------------------------------------------
 
 status_once() {
-  local table status name addr machine_label style status_line='' terminals='' status_bg
+  local table status name addr machine_label colors status_line='' last_bg='' terminals=''
+  local tab_style tab_bg tab_fg
   # If hc doesn't answer, keep showing what's there rather than blanking it.
   table=$(rows) || return
-  # The theme's status line background, for the segments' arrows:
-  # "none,bg=colour0" -> colour0
-  status_bg=$(tmux show-options -gv status-style | sed -n 's/.*bg=\([^,]*\).*/\1/p')
-  status_bg=${status_bg:-default}
-  # The agent line: one powerline segment per agent, colored by its status,
-  # like "[✓ claude ][◐ codex ]".
+  # An unfocused tab's colors, which idle agents take too:
+  # "none,fg=colour14,bg=colour7" -> colour7, colour14
+  tab_style=$(tmux show-options -gv window-status-style)
+  tab_bg=$(sed -n 's/.*bg=\([^,]*\).*/\1/p' <<< "$tab_style")
+  tab_fg=$(sed -n 's/.*fg=\([^,]*\).*/\1/p' <<< "$tab_style")
+  tab_bg=${tab_bg:-default}
+  tab_fg=${tab_fg:-default}
+  # The agent line: a powerline segment per agent, in its status's colors, or
+  # in a tab's for idle ones, like "● aw-12  tl-4  aw-coord  sm-s01".
   # The line is shown through #{E:...}, so a # in a name is doubled to stay
   # a #: "fix #12" -> "fix ##12".
   while IFS=$sep read -r status name addr machine_label; do
@@ -234,8 +250,10 @@ status_once() {
     fi
     terminals+="$addr$sep$status$sep$name$sep$machine_label"$'\n'
     if [[ -n $status ]]; then
-      style=$(segment_style "$status")
-      status_line+="#[$style] $(glyph "$status") ${name//#/##} #[fg=${style#*,bg=},bg=$status_bg]"
+      colors=$(status_colors "$status")
+      name=${name//#/##}
+      machine_label=${machine_label//#/##}
+      segment "${colors:-$tab_bg $tab_fg}" "$(glyph "$status")" "${machine_label:+$machine_label }$name"
     fi
   done <<< "$table"
 
@@ -248,10 +266,14 @@ status_once() {
     while IFS=$'\t' read -r machine machine_label; do
       if [[ -n $machine ]] && grep -qx -- "$machine" <<< "$pane_machines"; then
         machine_label=${machine_label//#/##}
-        status_line+="#[fg=colour15,bg=colour1] ${machine_label:+$machine_label }$machine unreachable #[fg=colour1,bg=$status_bg]"
+        segment "$(status_colors error)" '✗' "${machine_label:+$machine_label }$machine unreachable"
       fi
     done < <(hc machine ls --json | jq --raw-output --argjson labels "$(read_json labels.json)" '
       .machines[] | select(.state != "connected") | [.name, $labels[.name] // ""] | @tsv')
+  fi
+  # End the last colored segment with an arrow into the line's own color.
+  if [[ -n $status_line && $last_bg != "$tab_bg" ]]; then
+    status_line+="#[fg=$last_bg,bg=$tab_bg]"
   fi
 
   # Every set-option redraws every client in full, even one that leaves the
@@ -262,19 +284,20 @@ status_once() {
   fi
 
   # Name each window that shows hc terminals after them: the label of its
-  # first hc pane's machine, the most urgent agent status, then each
-  # terminal's name, like "🍞 ✓ claude, zsh". The tab number takes that
-  # status's color, through the window's @hc_style.
+  # first hc pane's machine, the most urgent agent status's glyph (if it has
+  # one), then each terminal's name, like "🍞 ● claude, zsh". The tab number
+  # takes that status's colors, through the window's @hc_bg and @hc_fg, which
+  # the theme's tab formats use.
   #
   # The first input is the terminals ("<address> <status> <name> <machine
   # label>"), the second is every pane ("<window> <address> <current window
-  # name> <current @hc_style>"), which tmux lists window by window, both
-  # $sep-separated. The output is a line for every window, "<window> <status>
-  # <window name> <current window name> <current @hc_style>", where the
+  # name> <current @hc_bg and @hc_fg>"), which tmux lists window by window,
+  # both $sep-separated. The output is a line for every window, "<window>
+  # <status> <window name> <current window name> <current colors>", where the
   # window name is empty for windows without hc terminals. The current values
   # let the loop below skip tmux commands that would change nothing.
-  local window window_name current_name current_style new_style
-  tmux list-panes -a -F "#{window_id}$sep#{@hc_addr}$sep#{window_name}$sep#{@hc_style}" |
+  local window window_name current_name current_colors new_colors
+  tmux list-panes -a -F "#{window_id}$sep#{@hc_addr}$sep#{window_name}$sep#{@hc_bg} #{@hc_fg}" |
     awk -F "$sep" -v OFS="$sep" '
       function flush() {
         if (window != "") {
@@ -286,8 +309,7 @@ status_once() {
         for (i in order) {
           rank[order[i]] = i
         }
-        glyph["blocked"] = "●"; glyph["error"] = "✗"; glyph["done"] = "✓"
-        glyph["working"] = "◐"; glyph["idle"] = "○"
+        glyph["blocked"] = "●"; glyph["error"] = "✗"
       }
       NR == FNR {
         status[$1] = $2
@@ -319,49 +341,47 @@ status_once() {
         flush()
       }
     ' <(printf '%s' "$terminals") - |
-    while IFS=$sep read -r window status window_name current_name current_style; do
+    while IFS=$sep read -r window status window_name current_name current_colors; do
       if [[ -n $window_name && $window_name != "$current_name" ]]; then
         tmux rename-window -t "$window" "$window_name"
       fi
-      # Idle (and no status) leaves the tab number plain.
-      case $status in
-        blocked | error | done | working)
-          new_style=$(segment_style "$status")
-          ;;
-        *)
-          new_style=''
-          ;;
-      esac
-      if [[ $new_style == "$current_style" ]]; then
+      # Idle (and no status) leaves the tab number plain. With both options
+      # unset, the current colors read " ".
+      new_colors=$(status_colors "$status")
+      if [[ ${new_colors:- } == "$current_colors" ]]; then
         continue
-      elif [[ -n $new_style ]]; then
-        tmux set-option -w -t "$window" @hc_style "$new_style"
+      elif [[ -n $new_colors ]]; then
+        tmux set-option -w -t "$window" @hc_bg "${new_colors% *}" \; \
+          set-option -w -t "$window" @hc_fg "${new_colors#* }"
       else
-        tmux set-option -w -u -t "$window" @hc_style
+        tmux set-option -w -u -t "$window" @hc_bg \; set-option -w -u -t "$window" @hc_fg
       fi
     done
 
   tmux refresh-client -S 2> /dev/null || true
 }
 
-# Rewrite the theme's tab formats, once per server, so that a tab number takes
-# its window's @hc_style (an agent status color), and drop the divider between
-# the number and the name. Servers without hc keep the theme as it is.
+# Add an agent line segment to $status_line, in "<background> <text>"
+# colors, with a glyph (or none) and a name. A segment starts with a
+# powerline arrow from the one before it, or with a thin divider when both
+# have the same background, as tabs do. $last_bg is the last one's background.
 #
-#   #[<style>] #I <divider>#[<style>] #W
-#   -> #[<style>]#[#{@hc_style}] #I #[nobold,<style>] #W
-restyle_tabs() {
-  local option format
-  for option in window-status-format window-status-current-format; do
-    format=$(tmux show-options -gv "$option")
-    if [[ $format == *@hc_style* ]]; then
-      continue
-    fi
-    format=$(printf '%s' "$format" | sed \
-      -e 's/ #I [^#]*#\[/ #I #[nobold,/' \
-      -e 's/\(#\[[^]]*\]\) #I /\1#[#{@hc_style}] #I /')
-    tmux set-option -g "$option" "$format"
-  done
+#   segment <colors> <glyph> <name>
+segment() {
+  local bg=${1% *} fg=${1#* } glyph=$2 name=$3
+  if [[ -z $status_line ]]; then
+    status_line="#[fg=$fg,bg=$bg]"
+  elif [[ $bg != "$last_bg" ]]; then
+    status_line+="#[fg=$last_bg,bg=$bg]"
+  else
+    status_line+="#[fg=$fg,bg=$bg]"
+  fi
+  if [[ $bg == "$tab_bg" ]]; then
+    status_line+="#[fg=$fg,bg=$bg] $name "
+  else
+    status_line+="#[fg=$fg,bg=$bg,bold] ${glyph:+$glyph }$name #[nobold]"
+  fi
+  last_bg=$bg
 }
 
 status_watch() {
@@ -389,8 +409,7 @@ status_watch() {
   trap 'rm -rf "$watch_lock"' EXIT
 
   tmux set-option -g status 2
-  tmux set-option -g 'status-format[1]' '#[align=left] #{E:@hc_status}'
-  restyle_tabs
+  tmux set-option -g 'status-format[1]' '#[align=left]#{E:@hc_status}'
   status_once || true
 
   # Redraw on every hc event, and every 2 s for seen changes and for machines
@@ -600,7 +619,7 @@ pick_lines() {
   for i in "${!addrs[@]}"; do
     # %b: the color escape; the glyph and status after it, padded.
     printf '%s\t%b%s %-*s\e[0m  %-*s  %s\n' "${addrs[i]}" \
-      "$(ansi_color "${statuses[i]}")" "$(glyph "${statuses[i]}")" "$w_status" "${statuses[i]}" \
+      "$(ansi_color "${statuses[i]}")" "$(picker_glyph "${statuses[i]}")" "$w_status" "${statuses[i]}" \
       "$w_box" "${boxes[i]}" \
       "${titles[i]}"
   done
