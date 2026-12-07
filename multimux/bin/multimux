@@ -626,6 +626,15 @@ attach() {
     tmux display-message "multimux: $addr $outcome; closed its pane"
     return
   fi
+  # agentwork's sync labels a worker's terminal aw.closed just before it ends
+  # the agent, which then exits nonzero. That was on purpose, not a failure
+  # to rerun, so close the pane as for a removed terminal. The terminal stays
+  # until a later sync removes it, so `hc read` still shows its last screen.
+  if [[ $outcome == finished && -n $(jq --raw-output '.labels["aw.closed"] // empty' <<< "$info") ]]; then
+    tmux set-option -p -u -t "$TMUX_PANE" @hc_addr
+    tmux display-message "multimux: $addr ${name:+($name) }closed by agentwork; closed its pane (hc read $addr shows its last screen)"
+    return
+  fi
   echo "[$addr ${name:+($name) }$outcome, exit $exit_code]"
 
   if [[ ${#argv[@]} -gt 0 ]]; then
