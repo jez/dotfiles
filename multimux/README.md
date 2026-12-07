@@ -20,7 +20,7 @@ Plain `tmux` is unaffected: only tmux _servers_ (e.g., `tmux -L`) named `multimu
 You need hc 0.1.23 or later on every machine. On the machine you sit at, you also need tmux 3.2 or later, bash, jq and fzf.
 
 1. Put `bin/multimux` on your PATH.
-2. Source `tmux/multimux.conf` from your tmux config:
+2. Source `tmux/multimux.conf` from your tmux config, after your status line theme (it turns on a second status line, which a theme's `status on` would turn off):
 
    ```
    if-shell 'command -v hc && command -v multimux' 'source /path/to/multimux/tmux/multimux.conf'

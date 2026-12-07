@@ -470,8 +470,6 @@ status_watch() {
   echo $$ > "$watch_lock/pid"
   trap 'rm -rf "$watch_lock"' EXIT
 
-  tmux set-option -g status 2
-  tmux set-option -g 'status-format[1]' '#[align=left]#{E:@hc_status}'
   status_once || true
 
   # Redraw on every hc event, and every 2 s for seen changes and for machines
