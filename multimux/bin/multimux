@@ -877,17 +877,51 @@ new_window() {
 
 # Fuzzy-pick a machine from `hc machine ls`, or this one; prints its name
 # (nothing for this one). Fails when nothing was picked. Each line is
-# "<name>\t<shown as>", like "box1\t🍞 box1 (connected)".
+# "<name>\t<shown as>", like "box1\t🍞 box1 (connected)". Labels get a
+# column of their own, so that the names line up:
+#
+#      laptop (this machine)
+#   🍞 box1 (connected)
+#      box2 (disconnected)
+#   4  box4 (connected)
 pick_machine() {
   local picked
   picked=$({
-    printf '\t(this machine)\n'
+    # This machine, named as the theme's status-right names it.
+    printf '\t\t%s\t%s\n' "$(tmux display-message -p '#h')" 'this machine'
     hc machine ls --json | jq --raw-output --argjson labels "$(read_json labels.json)" '
-      .machines | sort_by(.name) | .[]
-      | "\(.name)\t\($labels[.name] // "" | if . == "" then "" else . + " " end)\(.name) (\(.state))"'
-  } | fzf --delimiter='\t' --with-nth=2 --no-sort --reverse --prompt='machine> ') || return 1
+      .machines | sort_by(.name) | .[] | [.name, $labels[.name] // "", .name, .state] | join("\t")'
+  } | align_labels | fzf --delimiter='\t' --with-nth=2 --no-sort --reverse --prompt='machine> ') || return 1
   # "<name>\t<shown as>" -> "<name>"
   echo "${picked%%$'\t'*}"
+}
+
+# Show rows of "<value>\t<label>\t<name>\t<state>" as
+# "<value>\t<label> <name> (<state>)", with each label padded to the widest
+# one, so that the names start in one column. Widths are display columns, as
+# a terminal draws them: an emoji like 🍞 takes two, combining marks and
+# zero-width joiners none. With no labels, there's no label column.
+align_labels() {
+  perl -CS -e '
+    sub width {
+      my $w = 0;
+      for (split //, shift) {
+        $w += /[\p{Mn}\p{Me}\p{Cf}]/ ? 0 : /[\p{EA=W}\p{EA=F}]/ ? 2 : 1;
+      }
+      return $w;
+    }
+    my @rows = map { chomp; [split /\t/, $_, -1] } <STDIN>;
+    my $widest = 0;
+    for (@rows) {
+      my $w = width($_->[1]);
+      $widest = $w if $w > $widest;
+    }
+    for (@rows) {
+      my ($value, $label, $name, $state) = @$_;
+      my $column = $widest ? $label . " " x ($widest - width($label) + 1) : "";
+      print "$value\t$column$name ($state)\n";
+    }
+  '
 }
 
 # Mark the finished turn of the active pane's terminal as looked at. With a
