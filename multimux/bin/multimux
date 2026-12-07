@@ -208,14 +208,13 @@ picker_glyph() {
 
 # A status's colors on the agent line and the tab number, from the Solarized
 # palette: "<background> <text>", or nothing for idle (and no status), which
-# take an unfocused tab's colors. The text is light on red and dark on green
-# and yellow, whichever reads better. (Not colour15: the terminal's bright
-# white can be a gray.)
+# take an unfocused tab's colors. The text is base2, Solarized's white.
+# (Not colour15: the terminal's bright white can be a gray.)
 status_colors() {
   case $1 in
     blocked | error) printf 'colour1 colour7' ;;
-    done)            printf 'colour2 colour0' ;;
-    working)         printf 'colour3 colour0' ;;
+    done)            printf 'colour2 colour7' ;;
+    working)         printf 'colour3 colour7' ;;
   esac
 }
 
