@@ -382,7 +382,7 @@ segment() {
   if [[ $bg == "$tab_bg" ]]; then
     status_line+="#[fg=$fg,bg=$bg] $name "
   else
-    status_line+="#[fg=$fg,bg=$bg,bold] ${glyph:+$glyph }$name #[nobold]"
+    status_line+="#[fg=$fg,bg=$bg] ${glyph:+$glyph }$name "
   fi
   last_bg=$bg
 }
