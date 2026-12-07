@@ -57,7 +57,7 @@ multimux binds no keys of its own. These are the commands to bind, with the keys
 
 | Command                          | What it does                                                                     | Suggested key |
 |----------------------------------|----------------------------------------------------------------------------------|---------------|
-| `multimux pick`                  | Pick an agent (folder, status, box, title) and jump to it, or open it            | `prefix a`    |
+| `multimux pick`                  | Pick an agent (status, box, title) and jump to it, or open it                    | `prefix a`    |
 | `multimux new --pick-machine`    | Pick a machine and open a shell window there, in its home folder                 | `prefix N`    |
 | `multimux new`                   | New shell window on this pane's machine and folder (the laptop outside hc panes) | `prefix C`    |
 | `multimux unread`                | Mark the focused agent's turn unread                                             | `prefix u`    |

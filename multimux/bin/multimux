@@ -543,26 +543,22 @@ pick_nothing() {
 }
 
 pick() {
-  local table picked addr status _name _machine_label info title folder machine
-  local -a addrs=() folders=() statuses=() boxes=() titles=()
+  local table picked addr status _name _machine_label info title machine
+  local -a addrs=() statuses=() boxes=() titles=()
   if ! table=$(rows); then
     pick_nothing "hc didn't answer: try \`hc ls\`"
   fi
-  # `hc ls` has no titles or current folders, so ask each agent's terminal.
+  # `hc ls` has no titles, so ask each agent's terminal.
   while IFS=$sep read -r status _name addr _machine_label; do
     if [[ -z $status || -z $addr ]]; then
       continue
     fi
     info=$(hc get "$addr" 2> /dev/null) || continue
-    # Where it is now, with any home folder as ~:
-    # /home/ann/src -> ~/src; /Users/ann/src -> ~/src
-    folder=$(jq --raw-output '.foreground.cwd // .cwd // "" | sub("^(.*/)?(home|Users)/[^/]+"; "~")' <<< "$info")
     # Agents put a spinner or a mark in front of the title:
     # "✳ Fix the parser" -> "Fix the parser"
     title=$(jq --raw-output '.title // .name // .agent // "" | sub("^[^[:alnum:]]+ "; "")' <<< "$info")
     machine=$(machine_of "$addr")
     addrs+=("$addr")
-    folders+=("$folder")
     statuses+=("$status")
     boxes+=("${machine:-here}")
     titles+=("$title")
@@ -573,23 +569,21 @@ pick() {
 
   # Pad the columns to the widest entry (or heading). Each line starts with
   # the address, hidden from view, for after the pick.
-  local i w_folder=6 w_status=6 w_box=3
+  local i w_status=6 w_box=3
   for i in "${!addrs[@]}"; do
-    if [[ ${#folders[i]} -gt $w_folder ]]; then w_folder=${#folders[i]}; fi
     if [[ ${#statuses[i]} -gt $w_status ]]; then w_status=${#statuses[i]}; fi
     if [[ ${#boxes[i]} -gt $w_box ]]; then w_box=${#boxes[i]}; fi
   done
   picked=$(
     for i in "${!addrs[@]}"; do
       # %b: the color escape; the glyph and status after it, padded.
-      printf '%s\t%-*s  %b%s %-*s\e[0m  %-*s  %s\n' "${addrs[i]}" \
-        "$w_folder" "${folders[i]}" \
+      printf '%s\t%b%s %-*s\e[0m  %-*s  %s\n' "${addrs[i]}" \
         "$(ansi_color "${statuses[i]}")" "$(glyph "${statuses[i]}")" "$w_status" "${statuses[i]}" \
         "$w_box" "${boxes[i]}" \
         "${titles[i]}"
     done |
       fzf --ansi --delimiter='\t' --with-nth=2 --no-sort --reverse --prompt='agent> ' \
-        --header="$(printf '%-*s    %-*s  %-*s  %s' "$w_folder" Folder "$w_status" Status "$w_box" Box Title)"
+        --header="$(printf '  %-*s  %-*s  %s' "$w_status" Status "$w_box" Box Title)"
   ) || exit 0
   # "<address>\t<columns>" -> "<address>"
   addr=${picked%%$'\t'*}
