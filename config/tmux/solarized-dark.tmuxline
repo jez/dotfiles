@@ -32,7 +32,7 @@ setw -g window-status-activity-style "none,fg=$TMUXLINE_ACCENT_COLOR,bg=colour0"
 # tmuxline drew it, with a space where that segment's first arrow goes, so
 # that tabs keep their width.
 setw -g window-status-current-format "#[fg=colour0,bg=#{?@hc_bg,#{@hc_bg},colour11},nobold,nounderscore,noitalics]#[fg=#{?@hc_fg,#{@hc_fg},colour7},bg=#{?@hc_bg,#{@hc_bg},colour11}#{?@hc_bg,#,bold,}] #I #{?@hc_bg,#[fg=#{@hc_bg}#,bg=colour11#,nobold],#[fg=colour7#,bg=colour11]}#[fg=colour7,bg=colour11] #W #[fg=colour11,bg=colour0,nobold,nounderscore,noitalics]"
-setw -g window-status-format "#{?@hc_bg,#[fg=colour0#,bg=#{@hc_bg}]#[fg=#{@hc_fg}#,bg=#{@hc_bg}#,bold] #I #[fg=#{@hc_bg}#,bg=colour0#,nobold],#[fg=colour10#,bg=colour0]  #I #[fg=colour10#,bg=colour0]}#[fg=colour10,bg=colour0] #W "
+setw -g window-status-format "#{?@hc_bg,#[fg=colour0#,bg=#{@hc_bg}]#[fg=#{@hc_fg}#,bg=#{@hc_bg}#,bold] #I #[fg=#{@hc_bg}#,bg=colour0#,nobold],#[fg=colour10#,bg=colour0]  #I #[fg=colour10#,bg=colour0]}#[fg=colour10,bg=colour0] #W  "
 setw -g window-status-separator ""
 setw -g window-status-style "none,fg=colour10,bg=colour0"
 
