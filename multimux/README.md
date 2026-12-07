@@ -20,7 +20,7 @@ Plain `tmux` is unaffected: only tmux _servers_ (e.g., `tmux -L`) named `multimu
 You need hc 0.1.23 or later on every machine. On the machine you sit at, you also need tmux 3.2 or later, bash, jq and fzf.
 
 1. Put `bin/multimux` on your PATH.
-2. Source `tmux/multimux.conf` from your tmux config, after your status line theme (it turns on a second status line, which a theme's `status on` would turn off):
+2. Source `tmux/multimux.conf` from your tmux config, after your status line theme. In multimux servers it draws its own status line, in your theme's colors ([user guide](docs/user-guide.md#the-status-lines-look)):
 
    ```
    if-shell 'command -v hc && command -v multimux' 'source /path/to/multimux/tmux/multimux.conf'
@@ -41,9 +41,9 @@ You need hc 0.1.23 or later on every machine. On the machine you sit at, you als
 | Path                  | What it is                                                                           |
 |-----------------------|--------------------------------------------------------------------------------------|
 | `bin/multimux`        | The script: `open`, `attach`, the status watcher, the pickers, seen/unread, machines |
-| `tmux/multimux.conf`  | Hooks and the status watcher; applies only in multimux servers                       |
+| `tmux/multimux.conf`  | Hooks, the status line and its watcher; applies only in multimux servers             |
 | `tmux/keys.conf`      | Suggested key bindings                                                               |
 | `hooks/resume-hook`   | Session-start hook so Claude Code and Codex come back after a reboot                 |
 | `docs/`               | The user guide and the architecture overview                                         |
 
-In these dotfiles, rcm skips this folder (`EXCLUDES` in `rcrc`). Relative links put it where rcm links from: `local/bin/multimux`, `config/tmux/multimux.conf` and `config/tmux/multimux-keys.conf`. `config/multimux/tmux.conf` holds my own keys.
+In these dotfiles, rcm skips this folder (`EXCLUDES` in `rcrc`). Relative links put it where rcm links from: `local/bin/multimux`, `config/tmux/multimux.conf` and `config/tmux/multimux-keys.conf`. `config/multimux/tmux.conf` holds my own keys and accent.

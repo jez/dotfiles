@@ -5,10 +5,7 @@
 # prompt or message (in tmux 3.8, bg alone leaves it).
 set -g message-command-style "fg=colour7,bg=colour14,fill=colour14"
 set -g message-style "fg=colour7,bg=colour14,fill=colour14"
-# The accent follows the active pane's machine: multimux sets @hc_accent
-# on a pane that shows a terminal on another machine, to that machine's
-# $TMUXLINE_ACCENT_COLOR.
-set -g pane-active-border-style "fg=#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR}"
+set -g pane-active-border-style "fg=$TMUXLINE_ACCENT_COLOR"
 set -g pane-border-style "fg=colour14"
 # Popups (prefix a) in the terminal's own colors, rather than tmux's dark
 # gray, with a border like the panes'. (-q: tmux before 3.3 has no popups.)
@@ -16,26 +13,21 @@ set -gq popup-style "bg=default,fg=default"
 set -gq popup-border-style "fg=colour14"
 set -g status "on"
 set -g status-justify "left"
-set -g status-left "#[fg=colour7,bg=#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR}] #S #[fg=#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR},bg=#{W:#{?window_start_flag,#{?@hc_bg,#{@hc_bg},#{?window_active,colour14,colour7}},}},nobold,nounderscore,noitalics]"
+set -g status-left "#[fg=colour7,bg=$TMUXLINE_ACCENT_COLOR] #S #[fg=$TMUXLINE_ACCENT_COLOR,bg=colour7,nobold,nounderscore,noitalics] "
 set -g status-left-length "100"
 set -g status-left-style "none"
-# The host is the active pane's machine.
-set -g status-right "#[fg=colour14,bg=colour7,nobold,nounderscore,noitalics]#[fg=colour7,bg=colour14] %Y-%m-%d  %-l:%M %p #[fg=#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR},bg=colour14,nobold,nounderscore,noitalics]#[fg=colour7,bg=#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR}] #{?#{m:*/*,#{@hc_addr}},#{s|/.*||:@hc_addr},#h} "
+set -g status-right "#[fg=colour14,bg=colour7,nobold,nounderscore,noitalics]#[fg=colour7,bg=colour14] %Y-%m-%d  %-l:%M %p #[fg=$TMUXLINE_ACCENT_COLOR,bg=colour14,nobold,nounderscore,noitalics]#[fg=colour7,bg=$TMUXLINE_ACCENT_COLOR] #h "
 set -g status-right-length "100"
 set -g status-right-style "none"
 set -g status-style "none,bg=colour7"
 setw -g window-status-activity-style "none,fg=$TMUXLINE_ACCENT_COLOR,bg=colour7"
-# Tabs, laid out so that a tab is as wide focused as not, and every
-# arrow has one space on each side. A tab draws one boundary cell, before
-# its number: an arrow from the previous tab's name color (the focused
-# tab's, or the bar) into its number's, or a space when they're the same.
-# The first tab's boundary is status-left's arrow, and only the last tab
-# closes itself, back into the bar. multimux sets a window's @hc_bg and
-# @hc_fg to its most urgent agent's status colors, which its number then
-# takes.
-setw -g window-status-current-format "#{?window_start_flag,,#[fg=colour7#,bg=#{?@hc_bg,#{@hc_bg},colour14}]}#[fg=#{?@hc_bg,#{@hc_fg},colour7},bg=#{?@hc_bg,#{@hc_bg},colour14},nobold,nounderscore,noitalics] #I #{?@hc_bg,#[fg=#{@hc_bg}#,bg=colour14],#[fg=colour7#,bg=colour14]}#[fg=colour7,bg=colour14] #W #{?window_end_flag,#[fg=colour14#,bg=colour7],}"
-setw -g window-status-format "#{?window_start_flag,,#[fg=#{?#{e|==:#{e|-:#{window_index},1},#{active_window_index}},colour14,colour7}#,bg=#{?@hc_bg,#{@hc_bg},colour7}]#{?#{==:#{?#{e|==:#{e|-:#{window_index},1},#{active_window_index}},colour14,colour7},#{?@hc_bg,#{@hc_bg},colour7}}, ,}}#[fg=#{?@hc_bg,#{@hc_fg},colour14},bg=#{?@hc_bg,#{@hc_bg},colour7}] #I #{?@hc_bg,#[fg=#{@hc_bg}#,bg=colour7],#[fg=colour14#,bg=colour7]}#[fg=colour14,bg=colour7] #W #{?window_end_flag, ,}"
+setw -g window-status-current-format "#[fg=colour7,bg=colour14,nobold,nounderscore,noitalics]#[fg=colour7,bg=colour14] #I #[fg=colour7,bg=colour14] #W #[fg=colour14,bg=colour7,nobold,nounderscore,noitalics]"
+setw -g window-status-format "#[fg=colour14,bg=colour7] #I #[fg=colour14,bg=colour7] #W "
 setw -g window-status-separator ""
+# The focused tab's colors, as its format draws them. The formats here set
+# every color themselves, so this matters only to multimux, which draws its
+# own tabs from these styles.
+setw -g window-status-current-style "fg=colour7,bg=colour14"
 setw -g window-status-style "none,fg=colour14,bg=colour7"
 
 # vim:ft=tmux

@@ -97,13 +97,21 @@ Tabs that show hc terminals are named after them: the machine's label (from `mul
 
 A done agent turns idle once you focus its pane. `multimux unread` (prefix u) marks the focused one unread again.
 
-### The theme
+### The status line's look
 
-multimux draws the agent line itself, in the colors of the theme's unfocused tabs (`window-status-style`) for idle agents. The rest is up to the theme's formats, through options that multimux keeps up to date:
+In multimux servers, multimux draws the whole status line, as powerline segments: the session name, the tabs, the date and the host on the first line, and the agent line on the second. `multimux style`, which `multimux.conf` runs after your theme and your `~/.config/multimux/tmux.conf`, takes its colors from standard tmux options, so your theme needs nothing for multimux, and plain tmux servers keep the theme's own look:
 
-- `@hc_bg` and `@hc_fg`, on each window: the background and text colors of its most urgent agent's status, unset when it's idle or has no agent. The tab formats in these dotfiles' Solarized themes (`config/tmux/solarized-*.tmuxline`) draw the tab number as a powerline segment in them.
-- `@hc_addr`, on each pane: its terminal's address. The themes show the active pane's machine as the host in the top-right corner (`jez-2/t3` → `jez-2`), and this machine's host for its own terminals and plain panes.
-- `@hc_accent`, on each pane that shows a terminal on another machine: that machine's `$TMUXLINE_ACCENT_COLOR`, as an interactive zsh there (or `$SHELL`) sets it. The themes use it for the session name, the host and the active pane's border, so they take the accent tmux would have on that machine. multimux asks each machine once and keeps the answers in `~/.local/state/multimux/accents.json`; delete a machine's entry to ask again.
+| Option                        | What it colors                                                                                  |
+|-------------------------------|-------------------------------------------------------------------------------------------------|
+| `window-status-style`         | the bar, unfocused tabs, and idle agents                                                        |
+| `window-status-current-style` | the focused tab and the date                                                                    |
+| `@multimux-accent`            | the session name, the host and the active pane's border (default: the focused tab's background) |
+
+Set `@multimux-accent` in `~/.config/multimux/tmux.conf`, for example `set -g @multimux-accent colour13`.
+
+A tab's number takes the colors of its window's most urgent agent status. The host in the top-right corner is the active pane's machine (`box1/t3` → `box1`), or this machine's for its own terminals and plain panes.
+
+**An accent per machine.** If your shell sets the accent in an environment variable on every machine, name it in `@multimux-accent-env`, for example `set -g @multimux-accent-env TMUXLINE_ACCENT_COLOR`. Then a pane on another machine takes that machine's accent, as if you'd started tmux there. multimux asks each machine once, through an interactive zsh there (or `$SHELL`), and keeps the answers in `~/.local/state/multimux/accents.json`; delete a machine's entry to ask again.
 
 ## Troubleshooting
 

@@ -15,6 +15,7 @@ Usage:
   multimux attach <address>
   multimux attach --like <address>
   multimux status [--watch]
+  multimux style
   multimux pick
   multimux new [--on <machine> | --pick-machine]
   multimux adopt-split <new pane> <pane split from>
@@ -33,6 +34,9 @@ Commands:
   status    Update the status line and the names of windows that show hc
             terminals. With --watch, keep updating on every hc event (one
             watcher per tmux server).
+  style     Draw the status line's session name, tabs, date and host, in
+            the colors of the theme's styles (see the user guide). Run by
+            multimux.conf, after the theme.
   pick      Fuzzy-pick a terminal and switch to its pane (or open one).
   new       Start a new hc shell in a new window: on the machine and in the
             folder of the active pane's terminal, or with --on in the home
@@ -116,8 +120,8 @@ run_bg() {
 #   seen.json:    the turn number of each terminal when it was last looked
 #                 at, or "unread" after prefix u, like {"box1/t3": 12, "t4": "unread"}
 #   labels.json:  each machine's label, like {"box1": "🍞"}
-#   accents.json: each machine's $TMUXLINE_ACCENT_COLOR, as its interactive
-#                 shell sets it ("" for none), like {"box1": "colour13"}
+#   accents.json: each machine's accent, the variable @multimux-accent-env
+#                 names, as its shell sets it ("" for none), like {"box1": "colour13"}
 #
 # A missing or empty file counts as {}.
 #
@@ -387,10 +391,11 @@ segment() {
   last_bg=$bg
 }
 
-# The accent of <machine>: its $TMUXLINE_ACCENT_COLOR, as an interactive
-# shell there sets it, from accents.json ($accents). For a machine it hasn't
-# asked yet, it asks in the background, at most once a minute, and prints
-# nothing until the answer is in.
+# The accent of <machine>: the environment variable named by the
+# @multimux-accent-env option (none: no accents), as an interactive shell
+# there sets it, from accents.json ($accents). For a machine it hasn't asked
+# yet, it asks in the background, at most once a minute, and prints nothing
+# until the answer is in.
 #
 #   machine_accent <machine>
 machine_accent() {
@@ -412,7 +417,7 @@ machine_accent() {
     # asked (a warning, a title), so keep only something that looks like a
     # color (colour13, #6c71c4, blue).
     # shellcheck disable=SC2016 # expanded on the machine
-    if accent=$(hc exec --on "$machine" 'sh=$(command -v zsh || echo "$SHELL"); "$sh" -ic "printf %s \$TMUXLINE_ACCENT_COLOR"' 2> /dev/null); then
+    if accent=$(hc exec --on "$machine" "sh=\$(command -v zsh || echo \"\$SHELL\"); \"\$sh\" -ic 'printf %s \"\$$accent_env\"'" 2> /dev/null); then
       if [[ ! $accent =~ ^[[:alnum:]#]+$ ]]; then
         accent=''
       fi
@@ -423,17 +428,22 @@ machine_accent() {
 }
 
 # Give each pane that shows a terminal on another machine that machine's
-# accent, in @hc_accent, which the theme takes the active pane's accent from:
+# accent, in @hc_accent, which `style` takes the active pane's accent from:
 # the session name, the host and the active pane's border. Panes on this
-# machine leave it unset, for this machine's own accent.
+# machine leave it unset, for this machine's own accent (@multimux-accent).
 pane_accents() {
-  local pane addr current machine accent accents
+  local pane addr current machine accent accents accent_env
   accents=$(read_json accents.json)
+  # A variable name only: it goes into a command run on each machine.
+  accent_env=$(tmux show-options -gqv @multimux-accent-env)
+  if [[ ! $accent_env =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    accent_env=''
+  fi
   tmux list-panes -a -F "#{pane_id}$sep#{@hc_addr}$sep#{@hc_accent}" |
     while IFS=$sep read -r pane addr current; do
       machine=$(machine_of "$addr")
       accent=''
-      if [[ -n $machine ]]; then
+      if [[ -n $machine && -n $accent_env ]]; then
         accent=$(machine_accent "$machine")
       fi
       if [[ $accent == "$current" ]]; then
@@ -444,6 +454,62 @@ pane_accents() {
         tmux set-option -p -u -t "$pane" @hc_accent
       fi
     done
+}
+
+# The color of <key> (fg or bg) in a tmux style option, or <default>:
+#   style_color window-status-style bg colour0 -> colour7, for "fg=colour14,bg=colour7"
+style_color() {
+  local value
+  value=$(tmux show-options -gqv "$1" | tr ',' '\n' | sed -n "s/^$2=//p" | tail -1)
+  printf '%s' "${value:-$3}"
+}
+
+# Draw the status line in multimux servers: the session name, the tabs, the
+# date and the host, as powerline segments in the colors of the theme's own
+# styles, so the theme needs no multimux in it:
+#
+#   window-status-style:         the bar, and unfocused tabs' text
+#   window-status-current-style: the focused tab, and the date
+#   @multimux-accent:            the session name, the host and the active
+#                                pane's border (default: the focused tab's)
+#
+# The accent and the host follow the active pane's machine (@hc_accent and
+# @hc_addr, which the watcher and attach set). A tab's number takes its
+# agents' status colors (@hc_bg and @hc_fg, set by the watcher).
+#
+# A tab draws one boundary cell, before its number: an arrow from the
+# previous tab's name color (the focused tab's when the previous window is
+# the active one, else the bar's) into its number's, or a space when they're
+# the same. The first tab's boundary is the session segment's arrow, and only
+# the last tab closes itself, back into the bar. So a tab is as wide focused
+# as not, and every arrow has one space on each side.
+style() {
+  local bar fg cur curfg accent a host first numbg numbg_cur prev
+  local arrow=$'\xee\x82\xb0' thin=$'\xee\x82\xb1' larrow=$'\xee\x82\xb2' lthin=$'\xee\x82\xb3'
+  bar=$(style_color window-status-style bg "$(style_color status-style bg default)")
+  fg=$(style_color window-status-style fg default)
+  cur=$(style_color window-status-current-style bg "$fg")
+  curfg=$(style_color window-status-current-style fg "$bar")
+  accent=$(tmux show-options -gqv @multimux-accent)
+  accent=${accent:-$cur}
+  a="#{?@hc_accent,#{@hc_accent},$accent}"
+  # The active pane's machine: box1/t3 -> box1; this machine's host for its
+  # own terminals and plain panes.
+  host='#{?#{m:*/*,#{@hc_addr}},#{s|/.*||:@hc_addr},#h}'
+  # The first tab's number color, for the session segment's arrow.
+  first="#{W:#{?window_start_flag,#{?@hc_bg,#{@hc_bg},#{?window_active,$cur,$bar}},}}"
+  numbg="#{?@hc_bg,#{@hc_bg},$bar}"
+  numbg_cur="#{?@hc_bg,#{@hc_bg},$cur}"
+  prev="#{?#{e|==:#{e|-:#{window_index},1},#{active_window_index}},$cur,$bar}"
+
+  tmux set-option -g status-left "#[fg=$curfg,bg=$a,nobold,nounderscore,noitalics] #S #[fg=$a,bg=$first]$arrow" \; \
+    set-option -g window-status-separator '' \; \
+    set-option -g window-status-format \
+    "#{?window_start_flag,,#[fg=$prev#,bg=$numbg]#{?#{==:$prev,$numbg}, ,$arrow}}#[fg=#{?@hc_bg,#{@hc_fg},$fg},bg=$numbg] #I #{?@hc_bg,#[fg=#{@hc_bg}#,bg=$bar]$arrow,#[fg=$fg#,bg=$bar]$thin}#[fg=$fg,bg=$bar] #W #{?window_end_flag, ,}" \; \
+    set-option -g window-status-current-format \
+    "#{?window_start_flag,,#[fg=$bar#,bg=$numbg_cur]$arrow}#[fg=#{?@hc_bg,#{@hc_fg},$curfg},bg=$numbg_cur] #I #{?@hc_bg,#[fg=#{@hc_bg}#,bg=$cur]$arrow,#[fg=$curfg#,bg=$cur]$thin}#[fg=$curfg,bg=$cur] #W #{?window_end_flag,#[fg=$cur#,bg=$bar]$arrow,}" \; \
+    set-option -g status-right "#[fg=$cur,bg=$bar]$larrow#[fg=$curfg,bg=$cur] %Y-%m-%d $lthin %-l:%M %p #[fg=$a,bg=$cur]$larrow#[fg=$curfg,bg=$a] $host " \; \
+    set-option -g pane-active-border-style "fg=$a"
 }
 
 status_watch() {
@@ -879,6 +945,9 @@ case ${1:-open} in
     else
       status_once
     fi
+    ;;
+  style)
+    style
     ;;
   pick)
     pick
