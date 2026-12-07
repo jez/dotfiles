@@ -235,9 +235,11 @@ ansi_color() {
 
 status_once() {
   local table status name addr machine_label colors status_line='' last_bg='' terminals=''
-  local tab_style tab_bg tab_fg
+  local tab_style tab_bg tab_fg cur_fg accent accents accent_env pinned='' gap=''
   # If hc doesn't answer, keep showing what's there rather than blanking it.
   table=$(rows) || return
+  # Coordinators first, like agentwork's aw-coord: any agent named *-coord.
+  table=$(awk -F "$sep" '$2 ~ /-coord$/' <<< "$table"; awk -F "$sep" '$2 !~ /-coord$/' <<< "$table")
   # An unfocused tab's colors, which idle agents take too:
   # "none,fg=colour14,bg=colour7" -> colour7, colour14
   tab_style=$(tmux show-options -gv window-status-style)
@@ -245,8 +247,17 @@ status_once() {
   tab_fg=$(sed -n 's/.*fg=\([^,]*\).*/\1/p' <<< "$tab_style")
   tab_bg=${tab_bg:-default}
   tab_fg=${tab_fg:-default}
+  # An idle coordinator's colors: its machine's accent, as the session name
+  # takes, with the focused tab's text.
+  cur_fg=$(style_color window-status-current-style fg "$tab_bg")
+  accent=$(tmux show-options -gqv @multimux-accent)
+  accent=${accent:-$(style_color window-status-current-style bg "$tab_fg")}
+  accents=$(read_json accents.json)
+  accent_env=$(accent_env)
   # The agent line: a powerline segment per agent, in its status's colors, or
-  # in a tab's for idle ones, like "● aw-12  tl-4  aw-coord  sm-s01".
+  # in a tab's for idle ones, like "● aw-12  tl-4  sm-s01". Coordinators
+  # come first, then a gap: in the accent when idle, else in their status's
+  # colors, like "aw-coord   ● aw-12  tl-4".
   # The line is shown through #{E:...}, so a # in a name is doubled to stay
   # a #: "fix #12" -> "fix ##12".
   while IFS=$sep read -r status name addr machine_label; do
@@ -256,6 +267,12 @@ status_once() {
     terminals+="$addr$sep$status$sep$name$sep$machine_label"$'\n'
     if [[ -n $status ]]; then
       colors=$(status_colors "$status")
+      if [[ $name == *-coord ]]; then
+        pinned=1
+        colors=${colors:-$(machine_accent_or "$(machine_of "$addr")" "$accent") $cur_fg}
+      elif [[ -n $pinned ]]; then
+        gap=1 pinned=''
+      fi
       name=${name//#/##}
       machine_label=${machine_label//#/##}
       segment "${colors:-$tab_bg $tab_fg}" "$(glyph "$status")" "${machine_label:+$machine_label }$name"
@@ -270,6 +287,9 @@ status_once() {
   if [[ -n $pane_machines ]]; then
     while IFS=$'\t' read -r machine machine_label; do
       if [[ -n $machine ]] && grep -qx -- "$machine" <<< "$pane_machines"; then
+        if [[ -n $pinned ]]; then
+          gap=1 pinned=''
+        fi
         machine_label=${machine_label//#/##}
         segment "$(status_colors error)" '✗' "${machine_label:+$machine_label }$machine unreachable"
       fi
@@ -372,12 +392,23 @@ status_once() {
 # colors, with a glyph (or none) and a name. A segment starts with a
 # powerline arrow from the one before it, or with a thin divider when both
 # have the same background, as tabs do. $last_bg is the last one's background.
+# With $gap set, it starts after a one-space gap in the line's own color
+# instead, which sets the coordinators apart from the rest.
 #
 #   segment <colors> <glyph> <name>
 segment() {
   local bg=${1% *} fg=${1#* } glyph=$2 name=$3
   if [[ -z $status_line ]]; then
     status_line="#[fg=$fg,bg=$bg]"
+  elif [[ -n $gap ]]; then
+    if [[ $last_bg != "$tab_bg" ]]; then
+      status_line+="#[fg=$last_bg,bg=$tab_bg]"
+    fi
+    status_line+="#[bg=$tab_bg] "
+    if [[ $bg != "$tab_bg" ]]; then
+      status_line+="#[fg=$tab_bg,bg=$bg]"
+    fi
+    gap=''
   elif [[ $bg != "$last_bg" ]]; then
     status_line+="#[fg=$last_bg,bg=$bg]"
   else
@@ -427,6 +458,29 @@ machine_accent() {
   ) > /dev/null 2>&1 &
 }
 
+# The @multimux-accent-env option, if it's a variable name: it goes into a
+# command run on each machine.
+accent_env() {
+  local name
+  name=$(tmux show-options -gqv @multimux-accent-env)
+  if [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    printf '%s' "$name"
+  fi
+}
+
+# The accent of <machine> (as machine_accent, which needs $accents and
+# $accent_env), or <default> for this machine, a machine whose accent isn't
+# known yet and without @multimux-accent-env.
+#
+#   machine_accent_or <machine> <default>
+machine_accent_or() {
+  local accent=''
+  if [[ -n $1 && -n $accent_env ]]; then
+    accent=$(machine_accent "$1")
+  fi
+  printf '%s' "${accent:-$2}"
+}
+
 # Give each pane that shows a terminal on another machine that machine's
 # accent, in @hc_accent, which `style` takes the active pane's accent from:
 # the session name, the host and the active pane's border. Panes on this
@@ -434,11 +488,7 @@ machine_accent() {
 pane_accents() {
   local pane addr current machine accent accents accent_env
   accents=$(read_json accents.json)
-  # A variable name only: it goes into a command run on each machine.
-  accent_env=$(tmux show-options -gqv @multimux-accent-env)
-  if [[ ! $accent_env =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-    accent_env=''
-  fi
+  accent_env=$(accent_env)
   tmux list-panes -a -F "#{pane_id}$sep#{@hc_addr}$sep#{@hc_accent}" |
     while IFS=$sep read -r pane addr current; do
       machine=$(machine_of "$addr")

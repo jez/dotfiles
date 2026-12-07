@@ -93,6 +93,8 @@ An agent that hasn't reported any status yet also shows as blocked. Agents repor
 
 A machine that can't be reached shows as a red "unreachable" segment until it's back.
 
+A coordinator, any agent named `*-coord` (like agentwork's `aw-coord`), always comes first, set apart from the rest by a gap. Idle, it takes the accent of its machine (see below) rather than an idle tab's colors, so it's easy to find; otherwise it takes its status's colors like any other agent.
+
 Tabs that show hc terminals are named after them: the machine's label (from `multimux machine label`), the mark of the window's most urgent status (if it has one), then each terminal's agent or program, like `🍞 ● claude, zsh`. The tab number takes that status's color, so tabs that need you stand out.
 
 A done agent turns idle once you focus its pane. `multimux unread` (prefix u) marks the focused one unread again.
