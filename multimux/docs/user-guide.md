@@ -49,7 +49,7 @@ Draft. How to use agent terminals across machines from tmux on a laptop. For how
 2. Add each machine once with `multimux machine add box1`, which runs `hc machine add` and takes the same arguments (any ssh destination works). `hc machine ls` should list them as connected. To show a short label in its tabs, such as an emoji or a number, add `--label 🍞` before the machine, or later run `multimux machine label box1 🍞`. Labels are kept on the laptop, in `~/.local/state/multimux/labels.json`, and needn't be unique.
 3. Run `multimux` to open a tmux server that shows these machines' terminals. Run it again to reattach. `multimux open <name>` opens another one, named `multimux-<name>`.
 
-Plain `tmux` invocations remain separate: only tmux servers named `multimux` or `multimux-<name>` are affected.
+The session is called `multimux`. Plain `tmux` invocations remain separate: only tmux servers named `multimux` or `multimux-<name>` are affected.
 
 ## Commands and keys
 
