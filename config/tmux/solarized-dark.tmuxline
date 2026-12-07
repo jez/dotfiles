@@ -5,7 +5,11 @@
 # prompt or message (in tmux 3.8, bg alone leaves it).
 set -g message-command-style "fg=colour7,bg=colour11,fill=colour11"
 set -g message-style "fg=colour7,bg=colour11,fill=colour11"
-set -g pane-active-border-style "fg=$TMUXLINE_ACCENT_COLOR"
+# The accent follows the active pane's machine: multimux sets @hc_accent
+# on a pane that shows a terminal on another machine, to that machine's
+# $TMUXLINE_ACCENT_COLOR. Text on the accent is dark on the light accents
+# (green, yellow, cyan, base1) and light on the rest.
+set -g pane-active-border-style "fg=#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR}"
 set -g pane-border-style "fg=colour11"
 # Popups (prefix a) in the terminal's own colors, rather than tmux's dark
 # gray, with a border like the panes'. (-q: tmux before 3.3 has no popups.)
@@ -13,10 +17,11 @@ set -gq popup-style "bg=default,fg=default"
 set -gq popup-border-style "fg=colour11"
 set -g status "on"
 set -g status-justify "left"
-set -g status-left "#[fg=colour7,bg=$TMUXLINE_ACCENT_COLOR] #S #[fg=$TMUXLINE_ACCENT_COLOR,bg=colour0,nobold,nounderscore,noitalics] "
+set -g status-left "#[fg=#{?#{m/r:^colour(0?[236]|14)$,#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR}},colour0,colour7},bg=#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR}] #S #[fg=#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR},bg=colour0,nobold,nounderscore,noitalics] "
 set -g status-left-length "100"
 set -g status-left-style "none"
-set -g status-right "#[fg=colour11,bg=colour0,nobold,nounderscore,noitalics]#[fg=colour7,bg=colour11] %Y-%m-%d  %-l:%M %p #[fg=$TMUXLINE_ACCENT_COLOR,bg=colour11,nobold,nounderscore,noitalics]#[fg=colour7,bg=$TMUXLINE_ACCENT_COLOR] #h "
+# The host is the active pane's machine.
+set -g status-right "#[fg=colour11,bg=colour0,nobold,nounderscore,noitalics]#[fg=colour7,bg=colour11] %Y-%m-%d  %-l:%M %p #[fg=#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR},bg=colour11,nobold,nounderscore,noitalics]#[fg=#{?#{m/r:^colour(0?[236]|14)$,#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR}},colour0,colour7},bg=#{?@hc_accent,#{@hc_accent},$TMUXLINE_ACCENT_COLOR}] #{?#{m:*/*,#{@hc_addr}},#{s|/.*||:@hc_addr},#h} "
 set -g status-right-length "100"
 set -g status-right-style "none"
 set -g status-style "none,bg=colour0"

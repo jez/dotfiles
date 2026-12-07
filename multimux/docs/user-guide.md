@@ -102,6 +102,8 @@ A done agent turns idle once you focus its pane. `multimux unread` (prefix u) ma
 multimux draws the agent line itself, in the colors of the theme's unfocused tabs (`window-status-style`) for idle agents. The rest is up to the theme's formats, through options that multimux keeps up to date:
 
 - `@hc_bg` and `@hc_fg`, on each window: the background and text colors of its most urgent agent's status, unset when it's idle or has no agent. The tab formats in these dotfiles' Solarized themes (`config/tmux/solarized-*.tmuxline`) draw the tab number as a powerline segment in them.
+- `@hc_addr`, on each pane: its terminal's address. The themes show the active pane's machine as the host in the top-right corner (`jez-2/t3` → `jez-2`), and this machine's host for its own terminals and plain panes.
+- `@hc_accent`, on each pane that shows a terminal on another machine: that machine's `$TMUXLINE_ACCENT_COLOR`, as an interactive zsh there (or `$SHELL`) sets it. The themes use it for the session name, the host and the active pane's border, so they take the accent tmux would have on that machine. multimux asks each machine once and keeps the answers in `~/.local/state/multimux/accents.json`; delete a machine's entry to ask again.
 
 ## Troubleshooting
 

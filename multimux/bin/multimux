@@ -116,6 +116,8 @@ run_bg() {
 #   seen.json:    the turn number of each terminal when it was last looked
 #                 at, or "unread" after prefix u, like {"box1/t3": 12, "t4": "unread"}
 #   labels.json:  each machine's label, like {"box1": "🍞"}
+#   accents.json: each machine's $TMUXLINE_ACCENT_COLOR, as its interactive
+#                 shell sets it ("" for none), like {"box1": "colour13"}
 #
 # A missing or empty file counts as {}.
 #
@@ -358,6 +360,8 @@ status_once() {
       fi
     done
 
+  pane_accents
+
   tmux refresh-client -S 2> /dev/null || true
 }
 
@@ -382,6 +386,65 @@ segment() {
     status_line+="#[fg=$fg,bg=$bg,bold] ${glyph:+$glyph }$name #[nobold]"
   fi
   last_bg=$bg
+}
+
+# The accent of <machine>: its $TMUXLINE_ACCENT_COLOR, as an interactive
+# shell there sets it, from accents.json ($accents). For a machine it hasn't
+# asked yet, it asks in the background, at most once a minute, and prints
+# nothing until the answer is in.
+#
+#   machine_accent <machine>
+machine_accent() {
+  local machine=$1 asking accent
+  # shellcheck disable=SC2016 # $machine is a jq variable
+  if [[ $(jq --arg machine "$machine" 'has($machine)' <<< "$accents") == true ]]; then
+    jq --raw-output --arg machine "$machine" '.[$machine]' <<< "$accents"
+    return
+  fi
+  asking=$state/.accent-$machine
+  if [[ -n $(find "$asking" -mmin -1 2> /dev/null) ]]; then
+    return
+  fi
+  mkdir -p "$state"
+  touch "$asking"
+  (
+    # Ask an interactive zsh there (or $SHELL, without zsh): a login shell
+    # can be bash on a box whose terminals run zsh. It can print more than
+    # asked (a warning, a title), so keep only something that looks like a
+    # color (colour13, #6c71c4, blue).
+    # shellcheck disable=SC2016 # expanded on the machine
+    if accent=$(hc exec --on "$machine" 'sh=$(command -v zsh || echo "$SHELL"); "$sh" -ic "printf %s \$TMUXLINE_ACCENT_COLOR"' 2> /dev/null); then
+      if [[ ! $accent =~ ^[[:alnum:]#]+$ ]]; then
+        accent=''
+      fi
+      # shellcheck disable=SC2016 # $machine and $accent are jq variables
+      update_json accents.json '.[$machine] = $accent' --arg machine "$machine" --arg accent "$accent"
+    fi
+  ) > /dev/null 2>&1 &
+}
+
+# Give each pane that shows a terminal on another machine that machine's
+# accent, in @hc_accent, which the theme takes the active pane's accent from:
+# the session name, the host and the active pane's border. Panes on this
+# machine leave it unset, for this machine's own accent.
+pane_accents() {
+  local pane addr current machine accent accents
+  accents=$(read_json accents.json)
+  tmux list-panes -a -F "#{pane_id}$sep#{@hc_addr}$sep#{@hc_accent}" |
+    while IFS=$sep read -r pane addr current; do
+      machine=$(machine_of "$addr")
+      accent=''
+      if [[ -n $machine ]]; then
+        accent=$(machine_accent "$machine")
+      fi
+      if [[ $accent == "$current" ]]; then
+        continue
+      elif [[ -n $accent ]]; then
+        tmux set-option -p -t "$pane" @hc_accent "$accent"
+      else
+        tmux set-option -p -u -t "$pane" @hc_accent
+      fi
+    done
 }
 
 status_watch() {

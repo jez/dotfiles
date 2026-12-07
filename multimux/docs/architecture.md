@@ -56,7 +56,7 @@ Everything multimux does goes through the laptop's hc, which reaches the other m
 - **`multimux`**: the tmux side, one script:
   - `open` starts or reattaches to a multimux tmux server.
   - `attach <address>` shows a terminal in a pane and reattaches after network drops.
-  - `status --watch` keeps the second status line, and the tab names and colors up to date, on every hc event and every 2 s.
+  - `status --watch` keeps the second status line, the tab names and colors, and each remote pane's accent up to date, on every hc event and every 2 s.
   - `pick` and `new` back the key bindings.
   - `adopt-split` runs after every split: if the pane split from shows an hc terminal, it replaces the new pane's shell with `attach --like`, a new hc shell on that machine, in that terminal's current folder.
   - `seen` and `unread` track which finished turns you've looked at, in `~/.local/state/multimux/seen.json`.
