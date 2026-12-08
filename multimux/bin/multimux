@@ -626,6 +626,30 @@ stop_watcher() {
   fi
 }
 
+# Kill the watcher processes orphaned in tmux server $1's process group,
+# which tmux starts run-shell jobs in, and their children (hc events). A
+# watcher from before its pipeline got a group of its own leaves its
+# pipeline's subshells there once its main process is gone, and no lock
+# names them. A process there whose parent is too (the server, a shell it
+# started, a watcher's main process) isn't orphaned. Signals only single
+# pids, never the server's group.
+stop_orphans() {
+  local pid children=()
+  ps -A -o pid= -o ppid= -o pgid= -o args= 2> /dev/null |
+    awk -v group="$1" -v self="$$" -v args="$watcher_args" '
+      { parent[$1] = $2; pgid[$1] = $3; watcher[$1] = index($0, args) > 0 }
+      END {
+        for (p in pgid) {
+          if (pgid[p] == group && p != self && p != group && watcher[p] &&
+            pgid[parent[p]] != group) print p
+        }
+      }' |
+    while read -r pid; do
+      read -ra children <<< "$(pgrep -P "$pid" | tr '\n' ' ')"
+      kill -KILL "$pid" ${children[@]+"${children[@]}"} 2> /dev/null || true
+    done || true
+}
+
 status_watch() {
   if [[ -z ${TMUX:-} ]]; then
     echo "multimux: status --watch runs inside tmux" >&2
@@ -656,6 +680,7 @@ status_watch() {
     sleep 0.1
   done
   echo $$ > "$watch_lock/pid"
+  stop_orphans "$server_pid"
 
   # A new watcher starts with a new hc events, so forget the last one's exit.
   # (Not local: the EXIT trap runs after this function returns.)

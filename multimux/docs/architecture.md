@@ -57,7 +57,7 @@ Everything multimux does goes through the laptop's hc, which reaches the other m
   - `open` starts or reattaches to a multimux tmux server.
   - `attach <address>` shows a terminal in a pane and reattaches after network drops.
   - `style` draws the first status line (session, tabs, date, host) from the theme's colors, once per source of `multimux.conf`.
-  - `status --watch` keeps the second status line, the tab names and colors, and each remote pane's accent up to date, on every hc event and every 2 s. There's one per tmux server: a new one stops the one running (its main process, and the process group its pipeline runs in) and takes over, so sourcing `multimux.conf` again upgrades it.
+  - `status --watch` keeps the second status line, the tab names and colors, and each remote pane's accent up to date, on every hc event and every 2 s. There's one per tmux server: a new one stops the one running (its main process, and the process group its pipeline runs in), and any watcher processes left orphaned in the tmux server's process group, and takes over, so sourcing `multimux.conf` again upgrades it.
   - `pick` and `new` back the key bindings.
   - `adopt` runs for every new pane (new session, new window, split) that wasn't given a command of its own, and replaces its plain shell with an hc shell, so that an agent started there is tracked. A split of a pane that shows an hc terminal gets `attach --like`, a new hc shell on that machine, in that terminal's current folder; any other new pane, a shell on this machine, in the pane's folder.
   - `seen` and `unread` track which finished turns you've looked at, in `~/.local/state/multimux/seen.json`.
