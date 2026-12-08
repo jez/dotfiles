@@ -59,10 +59,10 @@ Everything multimux does goes through the laptop's hc, which reaches the other m
   - `style` draws the first status line (session, tabs, date, host) from the theme's colors, once per source of `multimux.conf`.
   - `status --watch` keeps the second status line, the tab names and colors, and each remote pane's accent up to date, on every hc event and every 2 s.
   - `pick` and `new` back the key bindings.
-  - `adopt-split` runs after every split: if the pane split from shows an hc terminal, it replaces the new pane's shell with `attach --like`, a new hc shell on that machine, in that terminal's current folder.
+  - `adopt` runs for every new pane (new session, new window, split) that wasn't given a command of its own, and replaces its plain shell with an hc shell, so that an agent started there is tracked. A split of a pane that shows an hc terminal gets `attach --like`, a new hc shell on that machine, in that terminal's current folder; any other new pane, a shell on this machine, in the pane's folder.
   - `seen` and `unread` track which finished turns you've looked at, in `~/.local/state/multimux/seen.json`.
   - `machine add` and `machine label` keep each machine's label in `labels.json`, next to it.
-- **`tmux/multimux.conf`**: the hooks (seen, splits) and the status watcher. It applies only in tmux servers named `multimux` or `multimux-<name>`, and loads your `~/.config/multimux/tmux.conf` for key bindings.
+- **`tmux/multimux.conf`**: the hooks (seen, new panes) and the status watcher. It applies only in tmux servers named `multimux` or `multimux-<name>`, and loads your `~/.config/multimux/tmux.conf` for key bindings.
 
 ## What happens when…
 

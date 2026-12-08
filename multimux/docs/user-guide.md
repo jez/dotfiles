@@ -65,13 +65,13 @@ multimux binds no keys of its own. These are the commands to bind, with the keys
 
 Run `pick` and `new --pick-machine` in a popup (`display-popup -E`), since they need a terminal for fzf. `prefix C` replaces tmux's customize-mode; the other keys are unbound in plain tmux.
 
-Splits need no bindings of their own. In a pane that shows an hc terminal, any `split-window` (whatever key runs it, with whatever size and direction) starts the new pane as an hc shell on the same machine, in the folder that terminal is in now. Elsewhere, splits stay local. A split that names a command of its own (`split-window htop`) runs it locally as usual, so to get a laptop shell next to an hc pane, split with `split-window zsh`, say.
+Splits and new windows need no bindings of their own: every new pane is an hc shell, so whatever you start in it, an agent above all, is on the agent line. In a pane that shows an hc terminal, any `split-window` (whatever key runs it, with whatever size and direction) starts the new pane as an hc shell on the same machine, in the folder that terminal is in now. Any other new pane, including multimux's first window, tmux's own `prefix c` and a split of a plain pane, starts as an hc shell on this machine, in the folder tmux gave the pane. A window or split that names a command of its own (`new-window htop`, `split-window zsh`) runs it as a plain tmux pane, as usual, so that's the way to get a shell that hc doesn't track.
 
 Put your bindings in `~/.config/multimux/tmux.conf`, which loads only in multimux servers.
 
 ## Everyday things
 
-- **Start an agent on a machine:** pick the machine (prefix N), `cd` somewhere, run `claude`. It shows up on the agent line as soon as it starts.
+- **Start an agent on a machine:** pick the machine (prefix N), `cd` somewhere, run `claude`. It shows up on the agent line as soon as it starts. On this machine, any new window or split will do.
 - **Leave it:** close the pane or the tab (tmux's prefix x or prefix &), or detach from tmux. That closes only the view: the agent keeps running on its machine, and the agent picker (prefix a) brings it back. There's no separate detach command.
 - **When a program exits:** the pane closes if it was a shell or the program exited cleanly. If it failed, the pane offers to run it again (r). It also closes without asking when its terminal was removed, or when agentwork ended the worker on purpose (the terminal carries the `aw.closed` label); the status line says which.
 - **After a machine reboots:** nothing to do. Agents come back in the same conversation and folder, and panes reattach.

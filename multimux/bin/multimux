@@ -18,7 +18,7 @@ Usage:
   multimux style
   multimux pick
   multimux new [--on <machine> | --pick-machine]
-  multimux adopt-split <new pane> <pane split from>
+  multimux adopt <new pane> [<pane split from>]
   multimux seen
   multimux unread
   multimux machine add [--label <label>] <hc machine add args>...
@@ -42,10 +42,12 @@ Commands:
             folder of the active pane's terminal, or with --on in the home
             folder of <machine>. --pick-machine fuzzy-picks one from
             \`hc machine ls\`.
-  adopt-split
-            Run by tmux after every split-window: when the pane split from
-            shows an hc terminal, turn the new pane into an hc shell like
-            \`attach --like\`, so that every split binding works as is.
+  adopt     Run by tmux for every new window and split: turn the new pane
+            into an hc shell, so that whatever runs there (an agent) is
+            tracked. A split of a pane that shows an hc terminal gets a
+            shell like \`attach --like\`; any other new pane, one on this
+            machine in its own folder. A pane started with a command of its
+            own (new-window htop) stays as it is.
   seen      Mark the active pane's finished turn as looked at.
   unread    Mark it as not looked at.
   machine   Add a machine to hc (\`hc machine add\`), or set its label: a
@@ -719,20 +721,31 @@ attach_like() {
   attach "$new"
 }
 
-# After split-window: turn the new pane into a shell like the terminal of the
-# pane it split from, if that shows one. A split that runs a command of its
-# own (split-window 'htop') stays as it is. multimux.conf's hook works out
-# which pane it split from.
+# After new-session, new-window or split-window: turn the new pane into an
+# hc shell, so that an agent started in it reports its status like any other
+# hc terminal. A split of a pane that shows an hc terminal gets a shell like
+# that terminal's; any other new pane, a shell on this machine in the pane's
+# own folder (wherever the binding's -c put it). A pane that runs a command
+# of its own (new-window 'htop', and multimux's own attach panes) stays as it
+# is. multimux.conf's hooks work out which pane a split came from.
 #
-#   adopt_split <new pane> <pane split from>
-adopt_split() {
-  local pane=$1 origin=$2 addr
-  if [[ -z $origin || -n $(tmux display-message -p -t "$pane" '#{pane_start_command}') ]]; then
+#   adopt <new pane> [<pane split from>]
+adopt() {
+  local pane=$1 origin=${2:-} addr='' cwd new
+  if [[ -n $(tmux display-message -p -t "$pane" '#{pane_start_command}') ]]; then
     return
   fi
-  addr=$(tmux display-message -p -t "$origin" '#{@hc_addr}')
+  if [[ -n $origin ]]; then
+    addr=$(tmux display-message -p -t "$origin" '#{@hc_addr}')
+  fi
   if [[ -n $addr ]]; then
     tmux respawn-pane -k -t "$pane" "$(attach_command --like "$addr")"
+    return
+  fi
+  cwd=$(tmux display-message -p -t "$pane" '#{pane_current_path}')
+  # If hc can't start one, keep the plain shell rather than lose the pane.
+  if new=$(run_bg '' "$cwd" ''); then
+    tmux respawn-pane -k -t "$pane" "$(attach_command "$new")"
   fi
 }
 
@@ -1015,13 +1028,15 @@ case ${1:-open} in
     shift
     new_window "$@"
     ;;
-  adopt-split)
+  # adopt-split: what tmux servers started before adopt ran, until they
+  # source multimux.conf again.
+  adopt | adopt-split)
     # The origin pane can come out empty from the hook's format.
     if [[ $# -lt 2 || $# -gt 3 ]]; then
       usage >&2
       exit 1
     fi
-    adopt_split "$2" "${3:-}"
+    adopt "$2" "${3:-}"
     ;;
   seen)
     seen
