@@ -33,7 +33,7 @@ Commands:
             its current folder.
   status    Update the status line and the names of windows that show hc
             terminals. With --watch, keep updating on every hc event (one
-            watcher per tmux server).
+            watcher per tmux server; a new one replaces it).
   style     Draw the status line's session name, tabs, date and host, in
             the colors of the theme's styles (see the user guide). Run by
             multimux.conf, after the theme.
@@ -596,6 +596,36 @@ style() {
     set-option -g pane-active-border-style "fg=$a"
 }
 
+# What a status watcher's processes look like in ps: the main one and its
+# pipeline's subshells.
+watcher_args='multimux status --watch'
+
+# Whether pid $1 is a status watcher's main process. The pid in a stale lock
+# may belong to anything by now.
+is_watcher() {
+  [[ -n $1 && $(ps -o args= -p "$1" 2> /dev/null) == *"$watcher_args"* ]]
+}
+
+# Send signal $2 to the watcher whose lock is $1: to its main process, and
+# to the process group its pipeline runs in, whose subshells outlive the
+# main process. Each only while it still runs a watcher.
+stop_watcher() {
+  local pid pgid
+  pid=$(cat "$1/pid" 2> /dev/null) || true
+  pgid=$(cat "$1/pgid" 2> /dev/null) || true
+  if is_watcher "$pid"; then
+    # A watcher from before the pgid file: its pipeline's subshells are its
+    # children.
+    if [[ -z $pgid ]]; then
+      pkill "-$2" -P "$pid" -f "$watcher_args" || true
+    fi
+    kill "-$2" "$pid" 2> /dev/null || true
+  fi
+  if [[ -n $pgid ]] && pgrep -g "$pgid" -f "$watcher_args" > /dev/null; then
+    kill "-$2" -- "-$pgid" 2> /dev/null || true
+  fi
+}
+
 status_watch() {
   if [[ -z ${TMUX:-} ]]; then
     echo "multimux: status --watch runs inside tmux" >&2
@@ -607,32 +637,49 @@ status_watch() {
   server_pid=${TMUX#*,}
   server_pid=${server_pid%%,*}
 
+  # A new watcher replaces the running one, so that sourcing tmux.conf again
+  # upgrades it to this script's code. Ask the running one to stop, and wait
+  # for its exit trap to remove the lock. After 5 s, or once the lock is
+  # stale (its watcher is gone, though its pipeline may not be), kill what's
+  # left and take the lock. A lock with no pid yet is a watcher starting.
   watch_lock="${TMPDIR:-/tmp}/multimux.$server_pid"
-  if ! mkdir "$watch_lock" 2> /dev/null; then
-    # Another watcher holds the lock. If it's still alive (signal 0 only
-    # checks), leave it be; otherwise take over its stale lock.
-    if kill -0 "$(cat "$watch_lock/pid" 2> /dev/null)" 2> /dev/null; then
-      exit 0
+  local tries=0 pid
+  until mkdir "$watch_lock" 2> /dev/null; do
+    pid=$(cat "$watch_lock/pid" 2> /dev/null) || true
+    if ((tries == 0)); then
+      stop_watcher "$watch_lock" TERM
+    elif ((tries >= 50)) || { [[ -n $pid ]] && ! is_watcher "$pid"; }; then
+      stop_watcher "$watch_lock" KILL
+      rm -rf "$watch_lock"
     fi
-    rm -rf "$watch_lock"
-    mkdir "$watch_lock"
-  fi
+    tries=$((tries + 1))
+    sleep 0.1
+  done
   echo $$ > "$watch_lock/pid"
-  trap 'rm -rf "$watch_lock"' EXIT
 
   # A new watcher starts with a new hc events, so forget the last one's exit.
   # (Not local: the EXIT trap runs after this function returns.)
   events_log=$(events_base "$server_pid").log
   events_exit=${events_log%.log}.exit
+  watch_group=''
   mkdir -p "$state"
   rm -f "$events_exit"
-  # Keep a log with something in it for diagnosis, even after tmux exits.
-  trap 'rm -rf "$watch_lock" "$events_exit"; [[ -s $events_log ]] || rm -f "$events_log"' EXIT
+  # Stop the pipeline below, and keep a log with something in it for
+  # diagnosis, even after tmux exits. Remove the lock last: the next watcher
+  # starts once it's gone, with a new log.
+  trap '[[ -z $watch_group ]] || kill -- "-$watch_group" 2> /dev/null || true
+    rm -f "$events_exit"
+    [[ -s $events_log ]] || rm -f "$events_log"
+    rm -rf "$watch_lock"' EXIT
 
   status_once || true
 
   # Redraw on every hc event, and every 2 s for seen changes and for machines
-  # that come back.
+  # that come back. The pipeline runs as a job (set -m), in a process group
+  # of its own, so that the exit trap above, or the next watcher, can stop
+  # all of it: its subshells don't end with this process, and tmux starts
+  # run-shell jobs in its own server's group.
+  set -m
   {
     hc events 2> "$events_log" &
     events=$!
@@ -659,7 +706,11 @@ status_watch() {
     while read -r _; do
       kill -0 "$server_pid" 2> /dev/null || exit 0
       status_once || true
-    done
+    done &
+  set +m
+  watch_group=$(jobs -p)
+  echo "$watch_group" > "$watch_lock/pgid"
+  wait
 }
 
 attach() {

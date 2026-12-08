@@ -75,6 +75,7 @@ Put your bindings in `~/.config/multimux/tmux.conf`, which loads only in multimu
 - **Leave it:** close the pane or the tab (tmux's prefix x or prefix &), or detach from tmux. That closes only the view: the agent keeps running on its machine, and the agent picker (prefix a) brings it back. There's no separate detach command.
 - **When a program exits:** the pane closes if it was a shell or the program exited cleanly. If it failed, the pane offers to run it again (r). It also closes without asking when its terminal was removed, or when agentwork ended the worker on purpose (the terminal carries the `aw.closed` label); the status line says which.
 - **After a machine reboots:** nothing to do. Agents come back in the same conversation and folder, and panes reattach.
+- **After updating multimux:** source your tmux config again in each multimux server, e.g. `tmux -L multimux source-file ~/.tmux.conf`. That restarts the status watcher with the new code: it would otherwise keep running the old one until its tmux server exits. Panes already open keep their old `attach` loop until you reopen them.
 - **Clean up finished terminals:** `hc ls --all` lists them; `hc rm <address>` removes one.
 
 ## Reading the status
