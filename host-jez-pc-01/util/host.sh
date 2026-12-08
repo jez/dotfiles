@@ -134,7 +134,6 @@ export STACK_ROOT="$XDG_DATA_HOME/stack"
 
 export PROMPT_PURE_DIR_COLOR="%{$cblue%}"
 export PROMPT_PURE_SUCCESS_COLOR="%{$cmagentab%}"
-export TMUXLINE_ACCENT_COLOR="colour04"
 
 export HOMEBREW_NO_AUTO_UPDATE=1
 

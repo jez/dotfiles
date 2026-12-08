@@ -44,7 +44,7 @@
 onboarding = false
 
 [theme]
-# Matches $SOLARIZED=light (~/.dotfiles/util/before.sh).
+# Matches $SOLARIZED=light (~/.dotfiles/config/environment.d/50-dotfiles.conf).
 name = "solarized-light"
 
 [theme.custom]

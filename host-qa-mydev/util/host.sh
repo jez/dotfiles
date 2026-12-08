@@ -105,9 +105,9 @@ if [ -f /pay/conf/box-name ]; then
   export PROMPT_PURE_HOSTNAME="$REMOTE_NAME"
 
   export PROMPT_PURE_DIR_COLOR="%{$cmagentab%}"
-  export TMUXLINE_ACCENT_COLOR="colour13"
 else
   export PROMPT_PURE_DIR_COLOR="%{$cmagenta%}"
+  # Not a devbox: 60-dotfiles-host.conf's accent is for devboxes.
   export TMUXLINE_ACCENT_COLOR="colour05"
 fi
 

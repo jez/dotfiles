@@ -1,10 +1,16 @@
 
 # hacks to run before everything else
 
-# set XDG Base Directories appropriately
-export XDG_CONFIG_HOME="$HOME/.config"
-export XDG_CACHE_HOME="$HOME/.cache"
-export XDG_DATA_HOME="$HOME/.local/share"
-
-# Set global Solarized dark/light toggle
-export SOLARIZED="light"
+# The environment that programs systemd starts get too: XDG Base Directories,
+# the Solarized toggle, and this host's accent color.
+for __envd in "$HOME/.config/environment.d/50-dotfiles.conf" \
+              "$HOME/.config/environment.d/60-dotfiles-host.conf"; do
+  if [ -f "$__envd" ]; then
+    set -a
+    . "$__envd"
+    set +a
+  elif [ "${__envd##*/}" = 50-dotfiles.conf ]; then
+    echo "before.sh: $__envd is missing; run rcup to link it." >&2
+  fi
+done
+unset __envd

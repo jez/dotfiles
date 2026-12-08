@@ -7,13 +7,13 @@ dotfiles_dir=${script_path%/util/functions/itpt.sh}
 
 itpt() {
   if [ "$SOLARIZED" = "dark" ]; then
-    sed -i.bak 's/"dark"/"light"/' "$dotfiles_dir/util/before.sh"
-    rm "$dotfiles_dir/util/before.sh.bak" > /dev/null
+    sed -i.bak 's/"dark"/"light"/' "$dotfiles_dir/config/environment.d/50-dotfiles.conf"
+    rm "$dotfiles_dir/config/environment.d/50-dotfiles.conf.bak" > /dev/null
 
     export SOLARIZED="light"
   elif [ "$SOLARIZED" = "light" ]; then
-    sed -i.bak 's/"light"/"dark"/' "$dotfiles_dir/util/before.sh"
-    rm "$dotfiles_dir/util/before.sh.bak" > /dev/null
+    sed -i.bak 's/"light"/"dark"/' "$dotfiles_dir/config/environment.d/50-dotfiles.conf"
+    rm "$dotfiles_dir/config/environment.d/50-dotfiles.conf.bak" > /dev/null
 
     export SOLARIZED="dark"
   fi

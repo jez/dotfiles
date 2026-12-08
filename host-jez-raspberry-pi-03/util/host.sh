@@ -40,7 +40,6 @@ fi
 
 export PROMPT_PURE_DIR_COLOR="%{$cmagenta%}"
 export PROMPT_PURE_SUCCESS_COLOR="%{$ccyan%}"
-export TMUXLINE_ACCENT_COLOR="colour05"
 
 # ----- Miscellaneous ---------------------------------------------------------
 
