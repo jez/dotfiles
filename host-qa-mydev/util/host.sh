@@ -33,8 +33,8 @@ export HOMEBREW_TEMP="$TMPDIR"
 
 export DEV_AGENT_ALLOW_MINT_TYPECHECK=1
 
-# gh's setup for github.com (GH_TOKEN and friends) is in host.zshenv, so that
-# non-interactive zsh gets it too.
+# gh's setup for github.com (GH_TOKEN and friends) is in gh-env.sh, which
+# host.zshenv and this host's bashrc source, so non-interactive shells get it.
 
 # hub's own config only has a token for git.corp.stripe.com. For github.com,
 # hub-unlock asks for a password to decrypt a write token (in github.com repos

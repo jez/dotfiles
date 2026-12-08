@@ -10,11 +10,5 @@
 #   Keep it to environment variables.
 #
 
-# gh talks to github.com with the personal token that new-remote copies to the
-# box, rather than through the GitHub API proxy, and with ~/.config/gh rather
-# than the proxy's ~/.config/gh-stripe. Stripe-internal repos use hub.
-export GH_CONFIG_DIR="$HOME/.config/gh"
-if [[ -r ~/.local/state/secrets/github-token ]]; then
-  export GH_TOKEN="$(< ~/.local/state/secrets/github-token)"
-fi
-export GH_HOST=github.com
+# gh's github.com setup, shared with bash.
+[ -f ~/.util/gh-env.sh ] && source ~/.util/gh-env.sh
