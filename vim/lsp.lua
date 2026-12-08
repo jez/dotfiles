@@ -64,7 +64,15 @@ vim.lsp.config("rust-analyzer", {
 -- Prefer the clangd from the Bazel LLVM toolchain, if there is one.
 -- Otherwise use the one on PATH, which finds build/compile_commands.json
 -- on its own (e.g., in CMake projects).
-local bazel_clangd = vim.fn.glob(vim.fn.getcwd() .. "/bazel-*/external/llvm_toolchain_*/bin/clangd", false, true)
+--
+-- Toolchains live in the output base's external/, not the execroot's.
+-- bazel-out points to <output_base>/execroot/<workspace>/bazel-out, so
+-- ../../.. is the output base. The _llvm repo has the real binaries (the
+-- one without the suffix is a wrapper repo).
+local bazel_out = vim.fs.find("bazel-out", { upward = true, path = vim.fn.getcwd() })[1]
+local bazel_clangd = bazel_out
+		and vim.fn.glob(bazel_out .. "/../../../external/llvm_toolchain_*_llvm/bin/clangd", false, true)
+	or {}
 
 vim.lsp.config("clangd", {
 	cmd = { bazel_clangd[#bazel_clangd] or "clangd" },
