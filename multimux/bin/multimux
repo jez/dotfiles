@@ -558,13 +558,13 @@ style_color() {
   printf '%s' "${value:-$3}"
 }
 
-# Draw the status line in multimux servers: the session name, the tabs, the
-# date and the host, as powerline segments in the colors of the theme's own
+# Draw the status line in multimux servers: the host, the tabs, the date and
+# the session name, as powerline segments in the colors of the theme's own
 # styles, so the theme needs no multimux in it:
 #
 #   window-status-style:         the bar, and unfocused tabs' text
 #   window-status-current-style: the focused tab, and the date
-#   @multimux-accent:            the session name, the host and the active
+#   @multimux-accent:            the host, the session name and the active
 #                                pane's border (default: the focused tab's)
 #
 # The accent and the host follow the active pane's machine (@hc_accent and
@@ -574,7 +574,7 @@ style_color() {
 # A tab draws one boundary cell, before its number: an arrow from the
 # previous tab's name color (the focused tab's when the previous window is
 # the active one, else the bar's) into its number's, or a space when they're
-# the same. The first tab's boundary is the session segment's arrow, and only
+# the same. The first tab's boundary is the host segment's arrow, and only
 # the last tab closes itself, back into the bar. So a tab is as wide focused
 # as not, and every arrow has one space on each side.
 style() {
@@ -590,19 +590,19 @@ style() {
   # The active pane's machine: box1/t3 -> box1; this machine's host for its
   # own terminals and plain panes.
   host='#{?#{m:*/*,#{@hc_addr}},#{s|/.*||:@hc_addr},#h}'
-  # The first tab's number color, for the session segment's arrow.
+  # The first tab's number color, for the host segment's arrow.
   first="#{W:#{?window_start_flag,#{?@hc_bg,#{@hc_bg},#{?window_active,$cur,$bar}},}}"
   numbg="#{?@hc_bg,#{@hc_bg},$bar}"
   numbg_cur="#{?@hc_bg,#{@hc_bg},$cur}"
   prev="#{?#{e|==:#{e|-:#{window_index},1},#{active_window_index}},$cur,$bar}"
 
-  tmux set-option -g status-left "#[fg=$curfg,bg=$a,nobold,nounderscore,noitalics] #S #[fg=$a,bg=$first]$arrow" \; \
+  tmux set-option -g status-left "#[fg=$curfg,bg=$a,nobold,nounderscore,noitalics] $host #[fg=$a,bg=$first]$arrow" \; \
     set-option -g window-status-separator '' \; \
     set-option -g window-status-format \
     "#{?window_start_flag,,#[fg=$prev#,bg=$numbg]#{?#{==:$prev,$numbg}, ,$arrow}}#[fg=#{?@hc_bg,#{@hc_fg},$fg},bg=$numbg] #I #{?@hc_bg,#[fg=#{@hc_bg}#,bg=$bar]$arrow,#[fg=$fg#,bg=$bar]$thin}#[fg=$fg,bg=$bar] #W #{?window_end_flag, ,}" \; \
     set-option -g window-status-current-format \
     "#{?window_start_flag,,#[fg=$bar#,bg=$numbg_cur]$arrow}#[fg=#{?@hc_bg,#{@hc_fg},$curfg},bg=$numbg_cur] #I #{?@hc_bg,#[fg=#{@hc_bg}#,bg=$cur]$arrow,#[fg=$curfg#,bg=$cur]$thin}#[fg=$curfg,bg=$cur] #W #{?window_end_flag,#[fg=$cur#,bg=$bar]$arrow,}" \; \
-    set-option -g status-right "#[fg=$cur,bg=$bar]$larrow#[fg=$curfg,bg=$cur] %Y-%m-%d $lthin %-l:%M %p #[fg=$a,bg=$cur]$larrow#[fg=$curfg,bg=$a] $host " \; \
+    set-option -g status-right "#[fg=$cur,bg=$bar]$larrow#[fg=$curfg,bg=$cur] %Y-%m-%d $lthin %-l:%M %p #[fg=$a,bg=$cur]$larrow#[fg=$curfg,bg=$a] #S " \; \
     set-option -g pane-active-border-style "fg=$a"
 }
 

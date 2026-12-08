@@ -104,13 +104,13 @@ A done agent turns idle once you focus its pane. `multimux unread` (prefix u) ma
 
 ### The status line's look
 
-In multimux servers, multimux draws the whole status line, as powerline segments: the session name, the tabs, the date and the host on the first line, and the agent line on the second. `multimux style`, which `multimux.conf` runs after your theme and your `~/.config/multimux/tmux.conf`, takes its colors from standard tmux options, so your theme needs nothing for multimux, and plain tmux servers keep the theme's own look:
+In multimux servers, multimux draws the whole status line, as powerline segments: the host, the tabs, the date and the session name on the first line, and the agent line on the second. `multimux style`, which `multimux.conf` runs after your theme and your `~/.config/multimux/tmux.conf`, takes its colors from standard tmux options, so your theme needs nothing for multimux, and plain tmux servers keep the theme's own look:
 
 | Option                        | What it colors                                                                                  |
 |-------------------------------|-------------------------------------------------------------------------------------------------|
 | `window-status-style`         | the bar, unfocused tabs, and idle agents                                                        |
 | `window-status-current-style` | the focused tab and the date                                                                    |
-| `@multimux-accent`            | the session name, the host and the active pane's border (default: the focused tab's background) |
+| `@multimux-accent`            | the host, the session name and the active pane's border (default: the focused tab's background) |
 
 Set `@multimux-accent` in `~/.config/multimux/tmux.conf`, for example `set -g @multimux-accent colour13`.
 
