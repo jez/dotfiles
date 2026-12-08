@@ -281,6 +281,7 @@ let g:gitgutter_show_msg_on_hunk_jumping = 0
 
 nnoremap <leader>ht :GitGutterLineHighlightsToggle<CR>
 nnoremap <leader>hm :let g:gitgutter_diff_base = 'master'<CR>:e<CR>
+nnoremap <leader>hp :let g:gitgutter_diff_base = 'HEAD^'<CR>:e<CR>
 nnoremap <leader>r  :GitGutterUndoHunk<CR>
 nnoremap <leader>s  :GitGutterStageHunk<CR>
 
