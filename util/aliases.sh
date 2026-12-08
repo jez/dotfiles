@@ -159,8 +159,11 @@ alias tolsptests="sed -e 's+^test+//test:test_LSPTests+; s/\\(__[^.]*\\)\\{0,1\\
 
 # ----- Git aliases -----------------------------------------------------------
 
-# hub is a command line wrapper for using Git with GitHub
-eval "$(hub alias -s 2> /dev/null)"
+# hub is a command line wrapper for using Git with GitHub. This is all that
+# `hub alias -s` prints, without paying for a hub process in every new shell.
+if command -v hub > /dev/null; then
+  alias git=hub
+fi
 
 # We want to use '#' as a markdown character, so let's use '%' for comments
 # host.sh can set hub_write to a wrapper to use instead of hub here.
