@@ -94,7 +94,7 @@ An agent that hasn't reported any status yet also shows as blocked. Agents repor
 
 A machine that can't be reached shows as a red "unreachable" segment until it's back.
 
-If the status watcher's `hc events` exits, a red "hc events exited" segment says when and with what status, and names a log in `~/.local/state/multimux/` with what it printed to stderr. Until then the agent line redraws only every 2 s instead of on every change. multimux doesn't restart it, so that the cause stays visible. Once you've looked, restart tmux, or stop that server's watcher (its pid is in `${TMPDIR:-/tmp}/multimux.<tmux server pid>/pid`) and run `tmux run-shell -b 'multimux status --watch'`.
+The status watcher follows hc through `hc events`. When the core closes that stream, as it does on every restart (`hc update` restarts it), `hc events` exits with status 0 and the watcher starts another, noting it in a log in `~/.local/state/multimux/`. If it exits any other way, or exits three times in a row within a minute of starting, a red "hc events exited" segment says when and with what status, and names that log, which also has what it printed to stderr. Until then the agent line redraws only every 2 s instead of on every change. Once you've looked, restart the watcher by sourcing your tmux config again (see "After updating multimux" above).
 
 A coordinator, any agent named `*-coord` (like agentwork's `aw-coord`), always comes first, set apart from the rest by a gap. Idle, it takes the accent of its machine (see below) rather than an idle tab's colors, so it's easy to find; otherwise it takes its status's colors like any other agent.
 

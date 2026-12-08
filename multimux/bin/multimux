@@ -707,23 +707,37 @@ status_watch() {
   set -m
   {
     hc events 2> "$events_log" &
-    events=$!
+    events=$! started=$SECONDS quick=0
     # Stop hc events too once the reader below is gone. This runs in the
     # pipeline's subshell, so it doesn't replace the lock cleanup above.
     trap 'kill "$events" 2> /dev/null' EXIT
     trap '' PIPE
     while sleep 2; do
-      # If hc events exits while tmux still runs, the line only redraws on
-      # this tick from now on. Don't restart it, which would hide why it
-      # died: record how it ended, for status_once to show.
+      # hc events exits with status 0 when the core closes its connection,
+      # as every core restart does (hc update restarts it). Start another,
+      # which starts the core if none is running, and log that it did.
+      # Anything else, or a third exit in a row within a minute of starting,
+      # isn't something a restart fixes: record how it ended, for
+      # status_once to show, and from then on redraw only on this tick.
       if [[ -n $events ]] && ! kill -0 "$events" 2> /dev/null; then
         kill -0 "$server_pid" 2> /dev/null || break
         code=0
         wait "$events" || code=$?
-        events=''
         when=$(date '+%Y-%m-%d %H:%M:%S')
-        echo "hc events exited with status $code at $when" >> "$events_log"
-        echo "$code ${when#* }" > "$events_exit"
+        if ((SECONDS - started < 60)); then
+          quick=$((quick + 1))
+        else
+          quick=0
+        fi
+        if ((code == 0 && quick < 3)); then
+          echo "hc events exited with status 0 at $when; restarting it" >> "$events_log"
+          hc events 2>> "$events_log" &
+          events=$! started=$SECONDS
+        else
+          events=''
+          echo "hc events exited with status $code at $when" >> "$events_log"
+          echo "$code ${when#* }" > "$events_exit"
+        fi
       fi
       echo tick || break
     done
