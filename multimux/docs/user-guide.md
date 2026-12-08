@@ -114,7 +114,7 @@ In multimux servers, multimux draws the whole status line, as powerline segments
 
 Set `@multimux-accent` in `~/.config/multimux/tmux.conf`, for example `set -g @multimux-accent colour13`.
 
-A tab's number takes the colors of its window's most urgent agent status. On the agent line, the agents that the focused tab shows are in bold. The host in the top-right corner is the active pane's machine (`box1/t3` → `box1`), or this machine's for its own terminals and plain panes.
+A tab's number takes the colors of its window's most urgent agent status. On the agent line, the agents that the focused tab shows are in bold and underlined. The host in the top-right corner is the active pane's machine (`box1/t3` → `box1`), or this machine's for its own terminals and plain panes.
 
 **An accent per machine.** If your shell sets the accent in an environment variable on every machine, name it in `@multimux-accent-env`, for example `set -g @multimux-accent-env TMUXLINE_ACCENT_COLOR`. Then a pane on another machine takes that machine's accent, as if you'd started tmux there. multimux asks each machine once, through an interactive zsh there (or `$SHELL`), and keeps the answers in `~/.local/state/multimux/accents.json`; delete a machine's entry to ask again. It keeps only a real answer: a machine that's unreachable, still booting or doesn't set the variable is asked again later, first after a minute, then less and less often, at most an hour apart, and its panes take this machine's accent meanwhile.
 

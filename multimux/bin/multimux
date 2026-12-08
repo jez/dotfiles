@@ -417,17 +417,18 @@ status_once() {
 # With $gap set, it starts after a one-space gap in the line's own color
 # instead, which sets the coordinators apart from the rest.
 #
-# With an hc address, the name is bold while a pane in the focused tab shows
-# that terminal. @hc_status is one global option, so tmux decides that as
-# it draws each client's status line, which also follows a change of tab
-# at once: "#{P:...}" loops over the current window's panes, and is
-# nonempty when one of them has that @hc_addr.
+# With an hc address, the name is bold and underlined while a pane in the
+# focused tab shows that terminal. @hc_status is one global option, so tmux
+# decides that as it draws each client's status line, which also follows a
+# change of tab at once: "#{P:...}" loops over the current window's panes,
+# and is nonempty when one of them has that @hc_addr. A comma inside the
+# conditional is escaped as "#,".
 #
 #   segment <colors> <glyph> <name> [<address>]
 segment() {
   local bg=${1% *} fg=${1#* } glyph=$2 name=$3 addr=${4:-}
   if [[ -n $addr ]]; then
-    name="#{?#{P:#{?#{==:#{@hc_addr},$addr},1,}},#[bold],}$name#[nobold]"
+    name="#{?#{P:#{?#{==:#{@hc_addr},$addr},1,}},#[bold#,underscore],}$name#[nobold,nounderscore]"
   fi
   if [[ -z $status_line ]]; then
     status_line="#[fg=$fg,bg=$bg]"
