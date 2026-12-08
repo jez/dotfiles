@@ -279,6 +279,35 @@ augroup END
 let g:gitgutter_preview_win_floating = 0
 let g:gitgutter_show_msg_on_hunk_jumping = 0
 
+" Mid-rebase, diff against HEAD^ so the signs show the commit being edited.
+" Only stats files (no git subprocess), to keep startup fast.
+function! s:InRebase() abort
+  let dir = getcwd()
+  while 1
+    let dotgit = dir . '/.git'
+    if isdirectory(dotgit)
+      let gitdir = dotgit
+      break
+    elseif filereadable(dotgit)
+      " Worktree or submodule: `.git` is a file containing `gitdir: <path>`
+      let gitdir = matchstr(get(readfile(dotgit, '', 1), 0, ''), '^gitdir: \zs.*')
+      if gitdir !~# '^/'
+        let gitdir = dir . '/' . gitdir
+      endif
+      break
+    endif
+    let parent = fnamemodify(dir, ':h')
+    if parent ==# dir
+      return 0
+    endif
+    let dir = parent
+  endwhile
+  return isdirectory(gitdir . '/rebase-merge') || isdirectory(gitdir . '/rebase-apply')
+endfunction
+if empty(get(g:, 'gitgutter_diff_base', '')) && s:InRebase()
+  let g:gitgutter_diff_base = 'HEAD^'
+endif
+
 nnoremap <leader>ht :GitGutterLineHighlightsToggle<CR>
 nnoremap <leader>hm :let g:gitgutter_diff_base = 'master'<CR>:e<CR>
 nnoremap <leader>hp :let g:gitgutter_diff_base = 'HEAD^'<CR>:e<CR>
