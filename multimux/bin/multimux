@@ -234,6 +234,15 @@ ansi_color() {
   esac
 }
 
+# Where the status watcher of the tmux server with this pid keeps its hc
+# events' stderr (<base>.log) and, once hc events exits, its exit status and
+# time (<base>.exit).
+#
+#   events_base <server pid> -> <base>
+events_base() {
+  echo "$state/hc-events.$1"
+}
+
 # ----- commands --------------------------------------------------------------
 
 status_once() {
@@ -298,6 +307,16 @@ status_once() {
       fi
     done < <(hc machine ls --json | jq --raw-output --argjson labels "$(read_json labels.json)" '
       .machines[] | select(.state != "connected") | [.name, $labels[.name] // ""] | @tsv')
+  fi
+  # The status watcher's hc events, if it exited (see status_watch): its
+  # status and time, like "1 14:02:33", and the log with its stderr.
+  local events_base code when
+  events_base=$(events_base "$(tmux display-message -p '#{pid}')")
+  if read -r code when 2> /dev/null < "$events_base.exit"; then
+    if [[ -n $pinned ]]; then
+      gap=1 pinned=''
+    fi
+    segment "$(status_colors error)" '✗' "hc events exited (status $code at $when), see ${events_base/#$HOME/\~}.log"
   fi
   # End the last colored segment with an arrow into the line's own color.
   if [[ -n $status_line && $last_bg != "$tab_bg" ]]; then
@@ -601,18 +620,39 @@ status_watch() {
   echo $$ > "$watch_lock/pid"
   trap 'rm -rf "$watch_lock"' EXIT
 
+  # A new watcher starts with a new hc events, so forget the last one's exit.
+  # (Not local: the EXIT trap runs after this function returns.)
+  events_log=$(events_base "$server_pid").log
+  events_exit=${events_log%.log}.exit
+  mkdir -p "$state"
+  rm -f "$events_exit"
+  # Keep a log with something in it for diagnosis, even after tmux exits.
+  trap 'rm -rf "$watch_lock" "$events_exit"; [[ -s $events_log ]] || rm -f "$events_log"' EXIT
+
   status_once || true
 
   # Redraw on every hc event, and every 2 s for seen changes and for machines
   # that come back.
   {
-    hc events &
+    hc events 2> "$events_log" &
     events=$!
     # Stop hc events too once the reader below is gone. This runs in the
     # pipeline's subshell, so it doesn't replace the lock cleanup above.
     trap 'kill "$events" 2> /dev/null' EXIT
     trap '' PIPE
     while sleep 2; do
+      # If hc events exits while tmux still runs, the line only redraws on
+      # this tick from now on. Don't restart it, which would hide why it
+      # died: record how it ended, for status_once to show.
+      if [[ -n $events ]] && ! kill -0 "$events" 2> /dev/null; then
+        kill -0 "$server_pid" 2> /dev/null || break
+        code=0
+        wait "$events" || code=$?
+        events=''
+        when=$(date '+%Y-%m-%d %H:%M:%S')
+        echo "hc events exited with status $code at $when" >> "$events_log"
+        echo "$code ${when#* }" > "$events_exit"
+      fi
       echo tick || break
     done
   } 2> /dev/null |
