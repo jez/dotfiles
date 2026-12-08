@@ -123,7 +123,8 @@ run_bg() {
 #                 at, or "unread" after prefix u, like {"box1/t3": 12, "t4": "unread"}
 #   labels.json:  each machine's label, like {"box1": "🍞"}
 #   accents.json: each machine's accent, the variable @multimux-accent-env
-#                 names, as its shell sets it ("" for none), like {"box1": "colour13"}
+#                 names, as its shell sets it, like {"box1": "colour13"}
+#                 ("" or missing: not known yet)
 #
 # A missing or empty file counts as {}.
 #
@@ -426,36 +427,48 @@ segment() {
 
 # The accent of <machine>: the environment variable named by the
 # @multimux-accent-env option (none: no accents), as an interactive shell
-# there sets it, from accents.json ($accents). For a machine it hasn't asked
-# yet, it asks in the background, at most once a minute, and prints nothing
-# until the answer is in.
+# there sets it, from accents.json ($accents). For a machine it has no
+# answer for yet, it asks in the background and prints nothing until the
+# answer is in. It keeps only a real answer: a machine that can't be
+# reached, fails, or answers nothing (say, while it's still booting) is
+# asked again later, after 1, 2, 4, ... minutes, at most an hour apart.
 #
 #   machine_accent <machine>
 machine_accent() {
-  local machine=$1 asking accent
+  local machine=$1 asking tries wait accent
   # shellcheck disable=SC2016 # $machine is a jq variable
-  if [[ $(jq --arg machine "$machine" 'has($machine)' <<< "$accents") == true ]]; then
-    jq --raw-output --arg machine "$machine" '.[$machine]' <<< "$accents"
+  accent=$(jq --raw-output --arg machine "$machine" '.[$machine] // ""' <<< "$accents")
+  if [[ -n $accent ]]; then
+    printf '%s' "$accent"
     return
   fi
+  # $asking holds how many times in a row the machine gave no answer; its
+  # age, how long since multimux last asked.
   asking=$state/.accent-$machine
-  if [[ -n $(find "$asking" -mmin -1 2> /dev/null) ]]; then
+  tries=$(cat "$asking" 2> /dev/null)
+  if [[ ! $tries =~ ^[0-9]+$ ]]; then
+    tries=0
+  fi
+  # 0 tries: an answer may be on its way, so wait a minute for it too.
+  wait=$((tries <= 1 ? 1 : tries <= 6 ? 1 << (tries - 1) : 60))
+  if [[ -n $(find "$asking" -mmin "-$wait" 2> /dev/null) ]]; then
     return
   fi
   mkdir -p "$state"
-  touch "$asking"
+  echo "$tries" > "$asking"
   (
     # Ask an interactive zsh there (or $SHELL, without zsh): a login shell
     # can be bash on a box whose terminals run zsh. It can print more than
     # asked (a warning, a title), so keep only something that looks like a
     # color (colour13, #6c71c4, blue).
     # shellcheck disable=SC2016 # expanded on the machine
-    if accent=$(hc exec --on "$machine" "sh=\$(command -v zsh || echo \"\$SHELL\"); \"\$sh\" -ic 'printf %s \"\$$accent_env\"'" 2> /dev/null); then
-      if [[ ! $accent =~ ^[[:alnum:]#]+$ ]]; then
-        accent=''
-      fi
+    if accent=$(hc exec --on "$machine" "sh=\$(command -v zsh || echo \"\$SHELL\"); \"\$sh\" -ic 'printf %s \"\$$accent_env\"'" 2> /dev/null) &&
+      [[ $accent =~ ^[[:alnum:]#]+$ ]]; then
       # shellcheck disable=SC2016 # $machine and $accent are jq variables
       update_json accents.json '.[$machine] = $accent' --arg machine "$machine" --arg accent "$accent"
+      rm -f "$asking"
+    else
+      echo $((tries + 1)) > "$asking"
     fi
   ) > /dev/null 2>&1 &
 }
