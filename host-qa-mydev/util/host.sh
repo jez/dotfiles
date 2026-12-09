@@ -17,15 +17,8 @@
 
 # ----- PATH and MANPATH ------------------------------------------------------
 
-# PATH additions are in host-env.sh, so non-interactive shells get them too.
-
-export LANG=en_US.UTF-8
-
-# Linuxbrew defaults to `/var/tmp` if `HOMEBREW_TEMP` is not set, which on
-# devboxes is forced to share the tiny volume that's used for `/dev/root`.
-export HOMEBREW_TEMP="$TMPDIR"
-
-export DEV_AGENT_ALLOW_MINT_TYPECHECK=1
+# PATH additions and environment variables are in host-env.sh, so
+# non-interactive shells get them too.
 
 # gh's setup for github.com (GH_TOKEN and friends) is in gh-env.sh, which
 # host.zshenv and this host's bashrc source, so non-interactive shells get it.
@@ -34,10 +27,6 @@ export DEV_AGENT_ALLOW_MINT_TYPECHECK=1
 # hub-unlock asks for a password to decrypt a write token (in github.com repos
 # only; elsewhere it runs plain hub). Used by hubmdpr and hubmd in aliases.sh.
 hub_write=hub-unlock
-
-if [[ -r ~/.local/state/secrets/buildkite-token ]]; then
-  export BUILDKITE_API_TOKEN="$(< ~/.local/state/secrets/buildkite-token)"
-fi
 
 # ----- aliases ---------------------------------------------------------------
 
@@ -75,9 +64,6 @@ alias st='bazel test --test_output=errors --test_summary=terse test'
 alias sto='bazel test --test_output=errors'
 alias stg='bazel test --config=dbg --test_output=errors --test_summary=terse test'
 alias stog='bazel test --config=dbg --test_output=errors'
-export SORBET_SILENCE_DEV_MESSAGE=1
-
-export TZ="America/Los_Angeles"
 
 code() {
   arg1_real_path="$(realpath "$1")"
