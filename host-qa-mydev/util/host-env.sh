@@ -19,3 +19,17 @@ unset GIT_AUTHOR_NAME
 unset GIT_COMMITTER_NAME
 unset GIT_AUTHOR_EMAIL
 unset GIT_COMMITTER_EMAIL
+
+# ~/.local/bin holds tools installed by hand (nvim, fd), then
+# diff-highlight from Git contrib, then Rust. Appended only if missing:
+# shells that agents start inherit a PATH that already has them.
+for __dir in "$HOME/.local/bin" \
+             /home/linuxbrew/.linuxbrew/opt/git/share/git-core/contrib/diff-highlight \
+             "$HOME/.cargo/bin"; do
+  case ":$PATH:" in
+    *":$__dir:"*) ;;
+    *) PATH="$PATH:$__dir" ;;
+  esac
+done
+unset __dir
+export PATH
