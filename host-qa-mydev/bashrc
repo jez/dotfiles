@@ -1,3 +1,12 @@
+# Interactive bash reads /etc/bash.bashrc before this file, but
+# non-interactive bash (agents, commands that daemons start) never does, not
+# even as a login shell, and devboxes set up much of their environment there:
+# pay, rbenv, ~/bin, TMPDIR. Its second half is interactive setup, which it
+# skips when PS1 is empty. As a workaround, we unset PS1 while sourcing it,
+# because a login shell's /etc/profile.d sets PS1 even when the shell isn't
+# interactive.
+[[ $- != *i* && -r /etc/bash.bashrc ]] && PS1= . /etc/bash.bashrc
+
 real_home="/home/$(< /pay/conf/mydev-owner-account)"
 if ! [ -d "$real_home/linuxbrew" ]; then
   mkdir "$real_home/linuxbrew"
