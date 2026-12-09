@@ -61,8 +61,9 @@ the tab number:
                    Claude Code asking whether to trust a folder
   ✗ error (red): its turn failed
     done (green): finished a turn that you haven't looked at
-    working (yellow)
-    idle (like a tab): including an agent that hasn't had a prompt yet
+    idle (yellow): waiting for you, including an agent that hasn't had
+                   a prompt yet
+    working (like a tab)
 
 EOF
 }
@@ -181,7 +182,7 @@ rows() {
     def machine:
       .address | if contains("/") then split("/")[0] else "" end;
     def rank:
-      {"blocked": 0, "error": 1, "done": 2, "working": 3, "idle": 4}[status] // 5;
+      {"blocked": 0, "error": 1, "done": 2, "idle": 3, "working": 4}[status] // 5;
 
     .terminals
     | sort_by(rank)
@@ -214,14 +215,16 @@ picker_glyph() {
 }
 
 # A status's colors on the agent line and the tab number, from the Solarized
-# palette: "<background> <text>", or nothing for idle (and no status), which
-# take an unfocused tab's colors. The text is base2, Solarized's white.
+# palette: "<background> <text>", or nothing for working (and no status),
+# which take an unfocused tab's colors: a working agent needs nothing from
+# you, while an idle one may be waiting on you. The text is base2,
+# Solarized's white.
 # (Not colour15: the terminal's bright white can be a gray.)
 status_colors() {
   case $1 in
     blocked | error) printf 'colour1 colour7' ;;
     done)            printf 'colour2 colour7' ;;
-    working)         printf 'colour3 colour7' ;;
+    idle)            printf 'colour3 colour7' ;;
   esac
 }
 
@@ -230,7 +233,7 @@ ansi_color() {
   case $1 in
     blocked | error) printf '\e[1;31m' ;;
     done)            printf '\e[1;32m' ;;
-    working)         printf '\e[1;33m' ;;
+    idle)            printf '\e[1;33m' ;;
   esac
 }
 
@@ -252,7 +255,7 @@ status_once() {
   table=$(rows) || return
   # Coordinators first, like agentwork's aw-coord: any agent named *-coord.
   table=$(awk -F "$sep" '$2 ~ /-coord$/' <<< "$table"; awk -F "$sep" '$2 !~ /-coord$/' <<< "$table")
-  # An unfocused tab's colors, which idle agents take too:
+  # An unfocused tab's colors, which working agents take too:
   # "none,fg=colour14,bg=colour7" -> colour7, colour14
   tab_style=$(tmux show-options -gv window-status-style)
   tab_bg=$(sed -n 's/.*bg=\([^,]*\).*/\1/p' <<< "$tab_style")
@@ -267,7 +270,7 @@ status_once() {
   accents=$(read_json accents.json)
   accent_env=$(accent_env)
   # The agent line: a powerline segment per agent, in its status's colors, or
-  # in a tab's for idle ones, like "● aw-12  tl-4  sm-s01". Coordinators
+  # in a tab's for working ones, like "● aw-12  tl-4  sm-s01". Coordinators
   # come first, then a gap: in the accent when idle, else in their status's
   # colors, like "aw-coord   ● aw-12  tl-4".
   # The line is shown through #{E:...}, so a # in a name is doubled to stay
@@ -281,7 +284,11 @@ status_once() {
       colors=$(status_colors "$status")
       if [[ $name == *-coord ]]; then
         pinned=1
-        colors=${colors:-$(machine_accent_or "$(machine_of "$addr")" "$accent") $cur_fg}
+        # A coordinator is idle most of the time, waiting for you, so idle
+        # it takes its machine's accent instead of the idle color.
+        if [[ $status == idle ]]; then
+          colors="$(machine_accent_or "$(machine_of "$addr")" "$accent") $cur_fg"
+        fi
       elif [[ -n $pinned ]]; then
         gap=1 pinned=''
       fi
@@ -352,7 +359,7 @@ status_once() {
         }
       }
       BEGIN {
-        split("blocked error done working idle", order, " ")
+        split("blocked error done idle working", order, " ")
         for (i in order) {
           rank[order[i]] = i
         }
@@ -380,8 +387,14 @@ status_once() {
           prefix = machine_label[$2] != "" ? machine_label[$2] " " : ""
         }
         names = names (names == "" ? "" : ", ") name[$2]
-        if ((status[$2] in rank) && (!(best in rank) || rank[status[$2]] < rank[best])) {
-          best = status[$2]
+        # An idle coordinator leaves its tab number plain, as it is idle
+        # most of the time.
+        st = status[$2]
+        if (st == "idle" && name[$2] ~ /-coord$/) {
+          st = ""
+        }
+        if ((st in rank) && (!(best in rank) || rank[st] < rank[best])) {
+          best = st
         }
       }
       END {
@@ -392,7 +405,7 @@ status_once() {
       if [[ -n $window_name && $window_name != "$current_name" ]]; then
         tmux rename-window -t "$window" "$window_name"
       fi
-      # Idle (and no status) leaves the tab number plain. With both options
+      # Working (and no status) leaves the tab number plain. With both options
       # unset, the current colors read " ".
       new_colors=$(status_colors "$status")
       if [[ ${new_colors:- } == "$current_colors" ]]; then
