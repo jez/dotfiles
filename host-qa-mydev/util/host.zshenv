@@ -12,3 +12,6 @@
 
 # gh's github.com setup, shared with bash.
 [ -f ~/.util/gh-env.sh ] && source ~/.util/gh-env.sh
+
+# Environment that every shell needs, shared with bash.
+[ -f ~/.util/host-env.sh ] && source ~/.util/host-env.sh

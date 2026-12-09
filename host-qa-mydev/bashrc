@@ -23,6 +23,10 @@ fi
 # non-interactive bash (agents, systemd services) stops here, so do it now.
 [ -f ~/.util/gh-env.sh ] && source ~/.util/gh-env.sh
 
+# Environment that every shell needs, interactive or not (see host-env.sh).
+# After /etc/bash.bashrc above, which sets TMPDIR and the system PATH.
+[ -f ~/.util/host-env.sh ] && source ~/.util/host-env.sh
+
 # We don't have entries in /etc/passwd (because users are managed somehow else)
 # The login shell is instead chosen by `pay ssh` and `pay remote ssh` to set
 # `'$SHELL --login'` as the argument to the `ssh` command that eventually gets
