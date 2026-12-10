@@ -653,19 +653,45 @@ augroup vimuxMappings
 augroup END
 " }}}
 " ----- christoomey/vim-tmux-navigator ----- {{{
-" The plugin only knows about tmux. When running inside herdr instead, move
-" between Vim splits, and fall back to herdr panes at the edge.
+" The plugin only knows about tmux. When running inside herdr or a herdr-core
+" (hc) terminal instead, move between Vim splits, and at the edge ask the
+" program around Vim to move to its next pane.
 "
 " herdr's ctrl+h/j/k/l bindings forward the key to Vim when it's in the
 " foreground (see ~/.config/herdr/tmux-compat.sh), mirroring is_vim in
 " ~/.config/tmux/new-navigator.conf.
-if $TMUX ==# '' && $HERDR_ENV ==# '1'
+"
+" multimux shows hc terminals in tmux panes, but Vim in one can't reach that
+" tmux: $TMUX is unset, and tmux may be on another machine. tmux forwards the
+" keys when multimux reports Vim in the foreground (is_vim in
+" ~/.config/tmux/new-navigator.conf), and Vim asks multimux to move by
+" setting the multimux.select-pane label on its own terminal (see
+" ~/.local/bin/multimux).
+if $TMUX ==# '' && ($HERDR_ENV ==# '1' || ($HC_TERMINAL_ID !=# '' && executable('hc')))
   " The plugin loads after this file, so stop it from clobbering these maps.
   let g:tmux_navigator_no_mappings = 1
 
-  let s:herdr_directions = {'h': 'left', 'j': 'down', 'k': 'up', 'l': 'right'}
+  if $HERDR_ENV ==# '1'
+    let s:herdr_directions = {'h': 'left', 'j': 'down', 'k': 'up', 'l': 'right'}
 
-  function! s:HerdrNavigate(direction) abort
+    function! s:NavigateOut(direction) abort
+      call system('herdr pane focus --pane ' . shellescape($HERDR_PANE_ID)
+            \ . ' --direction ' . s:herdr_directions[a:direction])
+    endfunction
+  else
+    let s:hc_moves = 0
+
+    function! s:NavigateOut(direction) abort
+      " A new value every time, since multimux acts on each value once.
+      let s:hc_moves += 1
+      let move = printf('multimux.select-pane=%s.%d.%d',
+            \ tr(a:direction, 'hjkl', 'LDUR'), getpid(), s:hc_moves)
+      call system('hc label ' . shellescape($HC_TERMINAL_ID) . ' '
+            \ . shellescape(move) . ' > /dev/null 2>&1')
+    endfunction
+  endif
+
+  function! s:Navigate(direction) abort
     let nr = winnr()
     try
       execute 'wincmd ' . a:direction
@@ -673,15 +699,14 @@ if $TMUX ==# '' && $HERDR_ENV ==# '1'
       echohl ErrorMsg | echo 'E11: Invalid in command-line window; <CR> executes, CTRL-C quits: wincmd ' . a:direction | echohl None
     endtry
     if nr == winnr()
-      call system('herdr pane focus --pane ' . shellescape($HERDR_PANE_ID)
-            \ . ' --direction ' . s:herdr_directions[a:direction])
+      call s:NavigateOut(a:direction)
     endif
   endfunction
 
-  nnoremap <silent> <c-h> :call <SID>HerdrNavigate('h')<cr>
-  nnoremap <silent> <c-j> :call <SID>HerdrNavigate('j')<cr>
-  nnoremap <silent> <c-k> :call <SID>HerdrNavigate('k')<cr>
-  nnoremap <silent> <c-l> :call <SID>HerdrNavigate('l')<cr>
+  nnoremap <silent> <c-h> :call <SID>Navigate('h')<cr>
+  nnoremap <silent> <c-j> :call <SID>Navigate('j')<cr>
+  nnoremap <silent> <c-k> :call <SID>Navigate('k')<cr>
+  nnoremap <silent> <c-l> :call <SID>Navigate('l')<cr>
 endif
 " }}}
 " ----- fzf ----- {{{
