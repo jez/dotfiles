@@ -72,7 +72,10 @@ the tab number:
   ✗ error (red): its turn failed
     done (green): finished a turn that you haven't looked at
     idle (yellow): waiting for you, including an agent that hasn't had
-                   a prompt yet
+                   a prompt yet. An idle coordinator (any agent named
+                   *-coord) is quiet instead: in its machine's accent on
+                   the agent line (unless that's a yellow), plain
+                   everywhere else, and listed with the working agents
     working (like a tab)
     closing (like a tab): finished its reply to agentwork's cleanup
                    prompt, which is for agentwork, not you
@@ -235,14 +238,19 @@ rows() {
     # box1/t3 -> box1; t3 -> ""
     def machine:
       .address | if contains("/") then split("/")[0] else "" end;
+    def name:
+      [.name, .agent, .address] | map(select(. != null and . != "")) | first;
+    # An idle coordinator (see coordinator_idle) ranks with the working
+    # agents: it needs nothing from you.
     def rank:
-      {"blocked": 0, "error": 1, "done": 2, "idle": 3, "working": 4, "closing": 5, "quiet": 5}[status] // 6;
+      if status == "idle" and (name | test("-coord$")) then 4
+      else {"blocked": 0, "error": 1, "done": 2, "idle": 3, "working": 4, "closing": 5, "quiet": 5}[status] // 6
+      end;
 
     .terminals
     | sort_by(rank)
     | .[]
-    | [status, ([.name, .agent, .address] | map(select(. != null and . != "")) | first),
-       .address, $labels[machine] // ""]
+    | [status, name, .address, $labels[machine] // ""]
     | join($sep)' <<< "$ls"
 }
 
@@ -340,6 +348,25 @@ ansi_color() {
   esac
 }
 
+# Whether an agent is an idle coordinator: any agent named *-coord, like
+# agentwork's aw-coord. A coordinator is idle most of the time, waiting for
+# you to ask it something, so idle it is quiet everywhere: never in the idle
+# yellow, and never ranked as needing you. Blocked, errored or done, it
+# takes its status's colors like any other agent.
+#
+#   coordinator_idle <status> <name>
+coordinator_idle() {
+  [[ $1 == idle && $2 == *-coord ]]
+}
+
+# Whether a tmux color is a yellow, like the idle color (colour3), which
+# would make an idle coordinator look idle after all.
+#
+#   yellowish <color>
+yellowish() {
+  [[ ${1,,} =~ ^(colou?r0*(3|11)|(bright)?yellow|#b58900)$ ]]
+}
+
 # Where the status watcher of the tmux server with this pid keeps its hc
 # events' stderr (<base>.log) and, once hc events exits, its exit status and
 # time (<base>.exit).
@@ -366,7 +393,7 @@ status_once() {
   tab_bg=${tab_bg:-default}
   tab_fg=${tab_fg:-default}
   # An idle coordinator's colors: its machine's accent, as the session name
-  # takes, with the focused tab's text.
+  # takes, with the focused tab's text, unless that accent is a yellow.
   cur_fg=$(style_color window-status-current-style fg "$tab_bg")
   accent=$(tmux show-options -gqv @multimux-accent)
   accent=${accent:-$(style_color window-status-current-style bg "$tab_fg")}
@@ -374,8 +401,8 @@ status_once() {
   accent_env=$(accent_env)
   # The agent line: a powerline segment per agent, in its status's colors, or
   # in a tab's for working ones, like "● aw-12  tl-4  sm-s01". Coordinators
-  # come first, then a gap: in the accent when idle, else in their status's
-  # colors, like "aw-coord   ● aw-12  tl-4".
+  # come first, then a gap: in the accent when idle (in a tab's colors if the
+  # accent is a yellow), else in their status's colors, like "aw-coord   ● aw-12  tl-4".
   # The line is shown through #{E:...}, so a # in a name is doubled to stay
   # a #: "fix #12" -> "fix ##12".
   while IFS=$sep read -r status name addr machine_label; do
@@ -387,10 +414,13 @@ status_once() {
       colors=$(status_colors "$status")
       if [[ $name == *-coord ]]; then
         pinned=1
-        # A coordinator is idle most of the time, waiting for you, so idle
-        # it takes its machine's accent instead of the idle color.
-        if [[ $status == idle ]]; then
-          colors="$(machine_accent_or "$(machine_of "$addr")" "$accent") $cur_fg"
+        if coordinator_idle "$status" "$name"; then
+          colors=$(machine_accent_or "$(machine_of "$addr")" "$accent")
+          if yellowish "$colors"; then
+            colors=''
+          else
+            colors+=" $cur_fg"
+          fi
         fi
       elif [[ -n $pinned ]]; then
         gap=1 pinned=''
@@ -490,8 +520,8 @@ status_once() {
           prefix = machine_label[$2] != "" ? machine_label[$2] " " : ""
         }
         names = names (names == "" ? "" : ", ") name[$2]
-        # An idle coordinator leaves its tab number plain, as it is idle
-        # most of the time.
+        # An idle coordinator leaves its tab number plain (see
+        # coordinator_idle).
         st = status[$2]
         if (st == "idle" && name[$2] ~ /-coord$/) {
           st = ""
@@ -1151,8 +1181,8 @@ adopt() {
 # there's nothing to pick, the heading says why: pick runs in a popup, which
 # closes as soon as it exits, and fzf keeps it open until escape.
 pick_lines() {
-  local table status _name addr _machine_label tmp file title machine i=0
-  local -a files=() asked=() addrs=() statuses=() boxes=() titles=()
+  local table status name addr _machine_label tmp file title machine color i=0
+  local -a files=() asked=() names=() addrs=() statuses=() colors=() boxes=() titles=()
   if ! table=$(rows); then
     printf '\t%s\n' "hc didn't answer: try \`hc ls\`"
     return
@@ -1166,13 +1196,14 @@ pick_lines() {
   # padding and printing below, over the table: no `hc get`, no temporary
   # files, and no waiting on the slowest machine.
   tmp=$(mktemp -d)
-  while IFS=$sep read -r status _name addr _machine_label; do
+  while IFS=$sep read -r status name addr _machine_label; do
     if [[ -z $status || -z $addr ]]; then
       continue
     fi
     file=$tmp/${#files[@]}.json
     files+=("$file")
     asked+=("$status")
+    names+=("$name")
     { hc get "$addr" 2> /dev/null || echo null; } > "$file" &
   done <<< "$table"
   wait
@@ -1180,13 +1211,20 @@ pick_lines() {
   # empty one for a terminal that didn't answer.
   while IFS=$sep read -r addr title; do
     status=${asked[i]}
+    name=${names[i]}
     i=$((i + 1))
     if [[ -z $addr ]]; then
       continue
     fi
     machine=$(machine_of "$addr")
+    # An idle coordinator is plain, like a working agent.
+    color=''
+    if ! coordinator_idle "$status" "$name"; then
+      color=$(ansi_color "$status")
+    fi
     addrs+=("$addr")
     statuses+=("$status")
+    colors+=("$color")
     boxes+=("${machine:-here}")
     titles+=("$title")
   done < <(
@@ -1214,7 +1252,7 @@ pick_lines() {
   for i in "${!addrs[@]}"; do
     # %b: the color escape; the glyph and status after it, padded.
     printf '%s\t%b%s %-*s\e[0m  %-*s  %s\n' "${addrs[i]}" \
-      "$(ansi_color "${statuses[i]}")" "$(picker_glyph "${statuses[i]}")" "$w_status" "${statuses[i]}" \
+      "${colors[i]}" "$(picker_glyph "${statuses[i]}")" "$w_status" "${statuses[i]}" \
       "$w_box" "${boxes[i]}" \
       "${titles[i]}"
   done
