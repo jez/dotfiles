@@ -69,6 +69,10 @@ Splits and new windows need no bindings of their own: every new pane is an hc sh
 
 Put your bindings in `~/.config/multimux/tmux.conf`, which loads only in multimux servers.
 
+Bindings that act differently in some programs, like [vim-tmux-navigator]'s ctrl-h/j/k/l in Vim, can't find the program the usual way (`ps` on `#{pane_tty}`, or `#{pane_current_command}`): a pane that shows an hc terminal runs only the viewer. Its `@hc_program` pane option names the terminal's foreground program instead (`nvim`, `zsh`, `claude`), and the status watcher keeps it up to date. For the other direction, a program in an hc terminal can ask multimux to move to the next pane, as vim-tmux-navigator does at the edge of Vim's splits, by setting a label on its own terminal: `hc label "$HC_TERMINAL_ID" multimux.select-pane=L.<anything new>` (`L`, `D`, `U` or `R`) runs `select-pane -L` from the focused pane that shows it. multimux acts on each value once, so make it new every time (a pid and a count will do).
+
+[vim-tmux-navigator]: https://github.com/christoomey/vim-tmux-navigator
+
 ## Everyday things
 
 - **Start an agent on a machine:** pick the machine (prefix N), `cd` somewhere, run `claude`. It shows up on the agent line as soon as it starts. On this machine, any new window or split will do.

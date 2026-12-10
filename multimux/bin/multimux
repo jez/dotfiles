@@ -563,6 +563,125 @@ pane_accents() {
     done
 }
 
+# ----- programs in panes, and moves out of them ------------------------------
+#
+# A pane that shows an hc terminal runs the viewer (hc attach), so tmux's
+# #{pane_current_command}, and ps on #{pane_tty}, see only that. Key bindings
+# that act differently in some programs, like vim-tmux-navigator's ctrl-h/j/k/l
+# in Vim, can read the terminal's foreground program (vim, zsh, claude) from
+# the pane's @hc_program instead, which the status watcher keeps up to date.
+#
+# A program in an hc terminal can't run tmux commands: $TMUX is unset there,
+# and the tmux server may be on another machine. To have multimux move to the
+# next pane, as vim-tmux-navigator does at the edge of Vim's splits, it sets
+# the multimux.select-pane label on its own terminal to a direction (L, D, U
+# or R), a dot, and anything that makes the value new, like
+#
+#   hc label "$HC_TERMINAL_ID" multimux.select-pane=L.<pid>.<count>
+#
+# and the status watcher runs select-pane -L from the focused pane that shows
+# that terminal. A value is acted on once: when it first shows up.
+
+# Set @hc_program in every pane that shows one of the terminals in the
+# "<address><sep><program>" lines on stdin. An empty program unsets it. The
+# last line for an address wins.
+set_pane_programs() {
+  local programs pane addr current program
+  programs=$(cat)
+  tmux list-panes -a -F "#{pane_id}$sep#{@hc_addr}$sep#{@hc_program}" |
+    while IFS=$sep read -r pane addr current; do
+      if [[ -z $addr ]]; then
+        continue
+      fi
+      program=$(awk -F "$sep" -v addr="$addr" '
+        $1 == addr { program = $2; found = 1 }
+        END { if (found) print program; else exit 1 }' <<< "$programs") || continue
+      if [[ $program == "$current" ]]; then
+        continue
+      elif [[ -n $program ]]; then
+        tmux set-option -p -t "$pane" @hc_program "$program"
+      else
+        tmux set-option -p -u -t "$pane" @hc_program
+      fi
+    done
+}
+
+# Set pane <pane>'s @hc_program from the terminal at <address> as hc has it
+# now, for a pane that starts showing a terminal: the watcher only hears of
+# the changes after that.
+seed_pane_program() {
+  local program
+  program=$(hc get "$2" 2> /dev/null | jq --raw-output '.foreground.name // ""') || return 0
+  if [[ -n $program ]]; then
+    tmux set-option -p -t "$1" @hc_program "$program"
+  fi
+}
+
+# The last multimux.select-pane value seen from each terminal, as
+# "<address><sep><value>" lines, so that each is acted on once: hc reports
+# every label a terminal has whenever any of them changes. Set by
+# pane_events in the status watcher.
+moves_seen=''
+
+# Whether <value> is new from <address>; records it either way.
+new_move() {
+  local last
+  last=$(awk -F "$sep" -v addr="$1" '$1 == addr { print $2 }' <<< "$moves_seen")
+  moves_seen=$(awk -F "$sep" -v addr="$1" 'NF && $1 != addr' <<< "$moves_seen")$'\n'"$1$sep$2"
+  [[ -n $2 && $2 != "$last" ]]
+}
+
+# Move from the focused pane that shows <address> in direction <L|D|U|R>.
+move_from() {
+  local pane
+  case $2 in
+    L | D | U | R) ;;
+    *) return 0 ;;
+  esac
+  pane=$(tmux list-panes -a -F "#{pane_id}$sep#{@hc_addr}$sep#{&&:#{pane_active},#{window_active}}" |
+    awk -F "$sep" -v addr="$1" '$2 == addr && $3 == 1 { print $1; exit }')
+  if [[ -n $pane ]]; then
+    tmux select-pane -t "$pane" "-$2"
+  fi
+}
+
+# Act on one line of hc events: its first, with every terminal, and then
+# each change of a terminal's foreground program or labels. Other lines
+# (status changes, the watcher's ticks) need nothing here.
+pane_events() {
+  local kind addr value programs=''
+  case $1 in
+    *'"terminals":['* | *'"type":"foreground"'* | *'"type":"labels"'*) ;;
+    *) return 0 ;;
+  esac
+  while IFS=$sep read -r kind addr value; do
+    case $kind in
+      program) programs+="$addr$sep$value"$'\n' ;;
+      # A request that's already there when the watcher starts is old.
+      seen) new_move "$addr" "$value" || true ;;
+      move)
+        if new_move "$addr" "$value"; then
+          move_from "$addr" "${value%%.*}"
+        fi
+        ;;
+    esac
+  done < <(jq --raw-output --arg sep "$sep" '
+    def move: .labels["multimux.select-pane"] // "";
+    if .terminals then
+      .terminals[] | ["program", .address, .foreground.name // ""], ["seen", .address, move]
+    elif .params.type == "foreground" then
+      .params | ["program", .terminal, .data.name // ""]
+    elif .params.type == "labels" then
+      .params | ["move", .terminal, (.data | move)]
+    else
+      empty
+    end
+    | join($sep)' <<< "$1" 2> /dev/null)
+  if [[ -n $programs ]]; then
+    set_pane_programs <<< "$programs"
+  fi
+}
+
 # The color of <key> (fg or bg) in a tmux style option, or <default>:
 #   style_color window-status-style bg colour0 -> colour7, for "fg=colour14,bg=colour7"
 style_color() {
@@ -765,9 +884,15 @@ status_watch() {
       echo tick || break
     done
   } 2> /dev/null |
-    while read -r _; do
+    while IFS= read -r line; do
       kill -0 "$server_pid" 2> /dev/null || exit 0
-      status_once || true
+      pane_events "$line" || true
+      # Redraw once the lines that came together are read, not for each:
+      # hc sends events in bursts, and a burst's redraws would hold up the
+      # events after it, such as a move a key press asked for.
+      if ! read -t 0; then
+        status_once || true
+      fi
     done &
   set +m
   watch_group=$(jobs -p)
@@ -785,6 +910,9 @@ attach() {
   seen "$TMUX_PANE" > /dev/null 2>&1 &
 
   while true; do
+    # Each time, since the watcher may have missed changes while the viewer
+    # was away (the machine unreachable).
+    seed_pane_program "$TMUX_PANE" "$addr" > /dev/null 2>&1 &
     hc attach "$addr" || true
 
     # A viewer that drops mid-screen can leave mouse modes and the alternate screen on.
