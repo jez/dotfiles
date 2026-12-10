@@ -60,7 +60,7 @@ Everything multimux does goes through the laptop's hc, which reaches the other m
   - `status --watch` keeps the second status line, the tab names and colors, and each remote pane's accent up to date, on every hc event and every 2 s. There's one per tmux server: a new one stops the one running (its main process, and the process group its pipeline runs in), and any watcher processes left orphaned in the tmux server's process group, and takes over, so sourcing `multimux.conf` again upgrades it.
   - `pick` and `new` back the key bindings.
   - `adopt` runs for every new pane (new session, new window, split) that wasn't given a command of its own, and replaces its plain shell with an hc shell, so that an agent started there is tracked. A split of a pane that shows an hc terminal gets `attach --like`, a new hc shell on that machine, in that terminal's current folder; any other new pane, a shell on this machine, in the pane's folder.
-  - `seen` and `unread` track which finished turns you've looked at, in `~/.local/state/multimux/seen.json`.
+  - `seen`, `unread` and `quiet` track which finished turns you've looked at, or marked as needing nothing, in `~/.local/state/multimux/seen.json`.
   - The status watcher caches, in `~/.local/state/multimux/cleanup.json`, which finished turns agentwork labelled as replies to its cleanup prompt (`aw.cleanup`). `hc ls` has no labels, so it asks `hc get`, once for each turn that would otherwise show as done.
   - `machine add` and `machine label` keep each machine's label in `labels.json`, next to it.
 - **`tmux/multimux.conf`**: the hooks (seen, new panes) and the status watcher. It applies only in tmux servers named `multimux` or `multimux-<name>`, and loads your `~/.config/multimux/tmux.conf` for key bindings.

@@ -21,6 +21,7 @@ Usage:
   multimux adopt <new pane> [<pane split from>]
   multimux seen [--terminal <address> | --all-done]
   multimux unread
+  multimux quiet [--terminal <address>]
   multimux machine add [--label <label>] <hc machine add args>...
   multimux machine label <machine> [<label>]
 
@@ -39,8 +40,9 @@ Commands:
             multimux.conf, after the theme.
   pick      Fuzzy-pick a terminal and switch to its pane (or open one).
             In the picker, ctrl-r marks the highlighted terminal's finished
-            turn as looked at, and alt-r every done one. With --lines, just
-            print the picker's lines.
+            turn as looked at, alt-r every done one, and ctrl-x marks the
+            highlighted one quiet. With --lines, just print the picker's
+            lines.
   new       Start a new hc shell in a new window: on the machine and in the
             folder of the active pane's terminal, or with --on in the home
             folder of <machine>. --pick-machine fuzzy-picks one from
@@ -55,6 +57,9 @@ Commands:
             --terminal, the turn of the terminal at <address> instead,
             wherever it is; with --all-done, that of every done terminal.
   unread    Mark it as not looked at.
+  quiet     Mark the active pane's finished turn as needing nothing: it
+            shows as quiet, not idle, until the next turn. With
+            --terminal, the turn of the terminal at <address> instead.
   machine   Add a machine to hc (\`hc machine add\`), or set its label: a
             short name for its tabs, like an emoji or a number. Labels are
             kept on this machine, and needn't be unique.
@@ -71,6 +76,7 @@ the tab number:
     working (like a tab)
     closing (like a tab): finished its reply to agentwork's cleanup
                    prompt, which is for agentwork, not you
+    quiet (like a tab): finished a turn you marked as needing nothing
 
 EOF
 }
@@ -128,7 +134,9 @@ run_bg() {
 # A JSON object kept in $state:
 #
 #   seen.json:    the turn number of each terminal when it was last looked
-#                 at, or "unread" after prefix u, like {"box1/t3": 12, "t4": "unread"}
+#                 at, "unread" after prefix u, or {"quiet": <turn>} after
+#                 `multimux quiet`, like {"box1/t3": 12, "t4": "unread",
+#                 "t5": {"quiet": 7}}
 #   cleanup.json: what `hc get` said about turns that agentwork labelled
 #                 as cleanup replies (see update_cleanup)
 #   labels.json:  each machine's label, like {"box1": "🍞"}
@@ -179,16 +187,26 @@ status_defs='
   def closing:
     (.status | IN("done", "idle")) and $cleanup[.address].closing == true
     and $cleanup[.address].turn == (.turn // 0);
+  # The turn last looked at, or marked quiet; -1 for none (or "unread").
+  def seen_turn:
+    $seen[.address] | if type == "number" then . elif type == "object" then .quiet // -1 else -1 end;
+  # A turn marked as needing nothing (`multimux quiet`).
+  def quiet:
+    (.status | IN("done", "idle")) and ($seen[.address] | type) == "object"
+    and $seen[.address].quiet == (.turn // 0);
   # Whether a done turn has been looked at decides what it shows as:
   #   done, turn 12, seen at turn 12 -> idle
   #   done, turn 13, seen at turn 12 -> done
   #   any status, seen "unread"      -> done (until it is looked at again)
   #   done or idle, turn 13, a cleanup reply at turn 13 -> closing
+  #   done or idle, turn 13, marked quiet at turn 13    -> quiet
+  #   done, turn 13, marked quiet at turn 12            -> done
   def status:
     if .status == null and .state == "live" and agent_program then "blocked"
     elif .status != null and $seen[.address] == "unread" then "done"
     elif closing then "closing"
-    elif .status == "done" and (.turn // 0) <= ($seen[.address] // -1) then "idle"
+    elif quiet then "quiet"
+    elif .status == "done" and (.turn // 0) <= seen_turn then "idle"
     else .status // ""
     end;
 '
@@ -218,7 +236,7 @@ rows() {
     def machine:
       .address | if contains("/") then split("/")[0] else "" end;
     def rank:
-      {"blocked": 0, "error": 1, "done": 2, "idle": 3, "working": 4, "closing": 5}[status] // 6;
+      {"blocked": 0, "error": 1, "done": 2, "idle": 3, "working": 4, "closing": 5, "quiet": 5}[status] // 6;
 
     .terminals
     | sort_by(rank)
@@ -294,7 +312,7 @@ picker_glyph() {
     done)    printf '✓' ;;
     working) printf '◐' ;;
     idle)    printf '○' ;;
-    closing) printf '·' ;;
+    closing | quiet) printf '·' ;;
     *)       printf ' ' ;; # a status word hc doesn't define
   esac
 }
@@ -1213,9 +1231,10 @@ pick() {
     set +o pipefail
     pick_lines |
       fzf --ansi --delimiter='\t' --with-nth=2 --header-lines=1 --no-sort --reverse --prompt='agent> ' \
-        --header='ctrl-r: mark read   alt-r: mark every done one read' \
+        --header='ctrl-r: mark read   alt-r: mark every done one read   ctrl-x: mark quiet' \
         --bind="ctrl-r:execute-silent($me seen --terminal {1})+reload($me pick --lines)" \
-        --bind="alt-r:execute-silent($me seen --all-done)+reload($me pick --lines)"
+        --bind="alt-r:execute-silent($me seen --all-done)+reload($me pick --lines)" \
+        --bind="ctrl-x:execute-silent($me quiet --terminal {1})+reload($me pick --lines)"
   ) || exit 0
   # "<address>\t<columns>" -> "<address>"
   addr=${picked%%$'\t'*}
@@ -1330,7 +1349,7 @@ seen() {
 }
 
 # Mark the finished turn of the terminal at an address as looked at, in view
-# or not.
+# or not. A turn marked quiet stays quiet: looking at it doesn't make it idle.
 #
 #   mark_seen <address>
 mark_seen() {
@@ -1338,7 +1357,26 @@ mark_seen() {
   # Nothing to mark while its machine can't be reached.
   turn=$(hc get "$addr" 2> /dev/null | jq --raw-output '.turn // 0') || return 0
   # shellcheck disable=SC2016 # $addr and $turn are jq variables
-  update_json seen.json '.[$addr] = $turn' --arg addr "$addr" --argjson turn "$turn"
+  update_json seen.json 'if .[$addr] == {quiet: $turn} then . else .[$addr] = $turn end' \
+    --arg addr "$addr" --argjson turn "$turn"
+}
+
+# Mark the finished turn of the terminal at an address as needing nothing,
+# so that it shows as quiet until its next turn. Without one, the active
+# pane's.
+#
+#   mark_quiet [<address>]
+mark_quiet() {
+  local addr=${1:-} turn
+  if [[ -z $addr ]]; then
+    addr=$(active_address)
+  fi
+  if [[ -z $addr ]]; then
+    return
+  fi
+  turn=$(hc get "$addr" 2> /dev/null | jq --raw-output '.turn // 0') || return 0
+  # shellcheck disable=SC2016 # $addr and $turn are jq variables
+  update_json seen.json '.[$addr] = {quiet: $turn}' --arg addr "$addr" --argjson turn "$turn"
 }
 
 # Mark the finished turn of every terminal that shows as done as looked at,
@@ -1503,6 +1541,20 @@ case ${1:-open} in
     ;;
   unread)
     unread
+    ;;
+  quiet)
+    if [[ $# -eq 1 ]]; then
+      mark_quiet
+    elif [[ $# -eq 3 && $2 == --terminal ]]; then
+      mark_quiet "$3"
+    else
+      usage >&2
+      exit 1
+    fi
+    # Outside tmux there's no status line to redraw.
+    if [[ -n ${TMUX:-} ]]; then
+      status_once
+    fi
     ;;
   machine)
     shift
