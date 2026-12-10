@@ -95,6 +95,7 @@ The second status line lists every agent on every machine, those needing you fir
 |      | green             | done: finished a turn you haven't seen                               |
 |      | yellow            | idle, including an agent that hasn't had a prompt yet                |
 |      | like a tab        | working                                                              |
+|      | like a tab        | closing: its reply was to agentwork's cleanup prompt (below)         |
 
 An agent that hasn't reported any status yet also shows as blocked. Agents report through hooks, and Claude Code runs none until you answer its "trust this folder?" prompt, so this is usually that prompt. multimux recognizes agents by program name: `claude`, `codex`, `pi`, `gemini`, `opencode`, `amp`, `cursor-agent` and `droid`.
 
@@ -107,6 +108,8 @@ A coordinator, any agent named `*-coord` (like agentwork's `aw-coord`), always c
 Tabs that show hc terminals are named after them: the machine's label (from `multimux machine label`), the mark of the window's most urgent status (if it has one), then each terminal's agent or program, like `🍞 ● claude, zsh`. The tab number takes that status's color, so tabs that need you stand out.
 
 A done agent turns idle once you focus its pane. `multimux unread` (prefix u) marks the focused one unread again. In the agent picker (prefix a), ctrl-r marks the highlighted agent's turn read without going to it, and alt-r marks every done agent's.
+
+When agentwork sends a worker its cleanup prompt, it labels the worker's terminal `aw.cleanup=<turn>`, the turn the worker's reply ends. That reply is for agentwork, which closes the terminal the next time it runs, so the turn shows as closing (plain, last) rather than done. If you come back to the worker, its next turn shows as usual, and prefix u still marks it unread. `hc ls` doesn't list labels, so the status watcher asks `hc get` about each turn that would otherwise show as done, once, and keeps the answer in `~/.local/state/multimux/cleanup.json`. Until it has asked (a moment after the turn ends), the turn shows as done.
 
 ### The status line's look
 

@@ -69,6 +69,8 @@ the tab number:
     idle (yellow): waiting for you, including an agent that hasn't had
                    a prompt yet
     working (like a tab)
+    closing (like a tab): finished its reply to agentwork's cleanup
+                   prompt, which is for agentwork, not you
 
 EOF
 }
@@ -127,6 +129,8 @@ run_bg() {
 #
 #   seen.json:    the turn number of each terminal when it was last looked
 #                 at, or "unread" after prefix u, like {"box1/t3": 12, "t4": "unread"}
+#   cleanup.json: what `hc get` said about turns that agentwork labelled
+#                 as cleanup replies (see update_cleanup)
 #   labels.json:  each machine's label, like {"box1": "🍞"}
 #   accents.json: each machine's accent, the variable @multimux-accent-env
 #                 names, as its shell sets it, like {"box1": "colour13"}
@@ -158,28 +162,41 @@ update_json() {
 }
 
 # The jq definitions that decide each terminal's status, run over one of
-# `hc ls --json`'s terminals with seen.json as $seen. The status is empty for terminals that don't report one (shells,
+# `hc ls --json`'s terminals with seen.json as $seen and cleanup.json as
+# $cleanup. The status is empty for terminals that don't report one (shells,
 # editors). An agent program that hasn't reported one yet shows as blocked:
 # agents report through hooks, and Claude Code runs none until you answer its
 # prompt to trust the folder.
 #
-# shellcheck disable=SC2016 # $seen is a jq variable
+# shellcheck disable=SC2016 # $seen and $cleanup are jq variables
 status_defs='
   # Agent programs, by the name hc gives a terminal that has reported no
   # status: its foreground program (claude, zsh, nvim).
   def agent_program:
     .agent | IN("claude", "codex", "pi", "gemini", "opencode", "amp", "cursor-agent", "droid");
+  # A turn that agentwork labelled as the reply to its cleanup prompt
+  # (see update_cleanup).
+  def closing:
+    (.status | IN("done", "idle")) and $cleanup[.address].closing == true
+    and $cleanup[.address].turn == (.turn // 0);
   # Whether a done turn has been looked at decides what it shows as:
   #   done, turn 12, seen at turn 12 -> idle
   #   done, turn 13, seen at turn 12 -> done
   #   any status, seen "unread"      -> done (until it is looked at again)
+  #   done or idle, turn 13, a cleanup reply at turn 13 -> closing
   def status:
     if .status == null and .state == "live" and agent_program then "blocked"
     elif .status != null and $seen[.address] == "unread" then "done"
+    elif closing then "closing"
     elif .status == "done" and (.turn // 0) <= ($seen[.address] // -1) then "idle"
     else .status // ""
     end;
 '
+
+# Whether rows() may ask hc for labels (update_cleanup). Only `multimux
+# status`, and so the status watcher, does: the picker and the focus hooks
+# read the cache it keeps.
+ask_labels=''
 
 # Every terminal as a row of $sep-separated fields, those that need action
 # first:
@@ -192,13 +209,16 @@ rows() {
   local ls seen
   ls=$(hc ls --json) || return
   seen=$(read_json seen.json)
-  jq --raw-output --argjson seen "$seen" \
+  if [[ -n $ask_labels ]]; then
+    update_cleanup "$ls" "$seen"
+  fi
+  jq --raw-output --argjson seen "$seen" --argjson cleanup "$(read_json cleanup.json)" \
     --argjson labels "$(read_json labels.json)" --arg sep "$sep" "$status_defs"'
     # box1/t3 -> box1; t3 -> ""
     def machine:
       .address | if contains("/") then split("/")[0] else "" end;
     def rank:
-      {"blocked": 0, "error": 1, "done": 2, "idle": 3, "working": 4}[status] // 5;
+      {"blocked": 0, "error": 1, "done": 2, "idle": 3, "working": 4, "closing": 5}[status] // 6;
 
     .terminals
     | sort_by(rank)
@@ -206,6 +226,54 @@ rows() {
     | [status, ([.name, .agent, .address] | map(select(. != null and . != "")) | first),
        .address, $labels[machine] // ""]
     | join($sep)' <<< "$ls"
+}
+
+# agentwork labels a worker's terminal aw.cleanup=<turn> when it sends the
+# worker its cleanup prompt: <turn> is the turn the worker's reply ends. That
+# reply is for agentwork, which closes the terminal next time it runs, so the
+# turn needs nobody, and it shows as closing rather than done.
+#
+# `hc ls --json` has no labels, only `hc get` does, and each `hc get` of a
+# terminal on another machine is a round trip there. So cleanup.json keeps
+# what `hc get` said, like {"box1/t3": {"turn": 13, "closing": true}}, and
+# this asks only about terminals that would otherwise show as done (a turn
+# that asks for attention) at a turn the cache doesn't have yet: at most once
+# for each finished turn, not on every redraw. A turn already looked at
+# shows as idle, and needs no label. Terminals no longer listed are dropped.
+#
+# TODO: once `hc ls --json` has each terminal's labels, status_defs can read
+# them there, and this and cleanup.json can go.
+#
+#   update_cleanup <hc ls --json> <seen.json>
+update_cleanup() {
+  local ls=$1 seen=$2 cache new tmp file addr
+  local -a files=()
+  cache=$(read_json cleanup.json | jq --compact-output .)
+  tmp=$(mktemp -d)
+  # All at once, as pick_lines does. A terminal that doesn't answer stays
+  # out of the cache, to be asked again next time.
+  while IFS= read -r addr; do
+    file=$tmp/${#files[@]}.json
+    files+=("$file")
+    {
+      hc get "$addr" 2> /dev/null |
+        jq --compact-output --arg addr "$addr" '
+          {($addr): {turn: (.turn // 0), closing: ((.labels // {})["aw.cleanup"] == ((.turn // 0) | tostring))}}' ||
+        true
+    } > "$file" &
+  done < <(jq --raw-output --argjson seen "$seen" --argjson cleanup "$cache" "$status_defs"'
+    .terminals[]
+    | select(status == "done" and $seen[.address] != "unread" and $cleanup[.address].turn != (.turn // 0))
+    | .address' <<< "$ls")
+  wait
+  new=$(cat /dev/null "${files[@]}" | jq --slurp --compact-output --argjson cache "$cache" --argjson ls "$ls" '
+    [$ls.terminals[].address] as $listed
+    | ($cache | with_entries(select(.key | IN($listed[])))) + add')
+  rm -rf "$tmp"
+  if [[ $new != "$cache" ]]; then
+    # shellcheck disable=SC2016 # $new is a jq variable
+    update_json cleanup.json '$new' --argjson new "$new"
+  fi
 }
 
 # Only the two red statuses have a glyph, to tell them apart. The others go
@@ -226,6 +294,7 @@ picker_glyph() {
     done)    printf '✓' ;;
     working) printf '◐' ;;
     idle)    printf '○' ;;
+    closing) printf '·' ;;
     *)       printf ' ' ;; # a status word hc doesn't define
   esac
 }
@@ -1277,7 +1346,8 @@ mark_seen() {
 mark_all_done_seen() {
   local ls marked
   ls=$(hc ls --json) || return 0
-  marked=$(jq --compact-output --argjson seen "$(read_json seen.json)" "$status_defs"'
+  marked=$(jq --compact-output --argjson seen "$(read_json seen.json)" \
+    --argjson cleanup "$(read_json cleanup.json)" "$status_defs"'
     [.terminals[] | select(status == "done") | {(.address): (.turn // 0)}] | add // {}' <<< "$ls")
   # shellcheck disable=SC2016 # $marked is a jq variable
   update_json seen.json '. + $marked' --argjson marked "$marked"
@@ -1381,6 +1451,7 @@ case ${1:-open} in
       usage >&2
       exit 1
     fi
+    ask_labels=1
     if [[ ${2:-} == --watch ]]; then
       status_watch
     else
