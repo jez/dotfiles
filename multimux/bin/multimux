@@ -16,10 +16,10 @@ Usage:
   multimux attach --like <address>
   multimux status [--watch]
   multimux style
-  multimux pick
+  multimux pick [--lines]
   multimux new [--on <machine> | --pick-machine]
   multimux adopt <new pane> [<pane split from>]
-  multimux seen
+  multimux seen [--terminal <address> | --all-done]
   multimux unread
   multimux machine add [--label <label>] <hc machine add args>...
   multimux machine label <machine> [<label>]
@@ -38,6 +38,9 @@ Commands:
             the colors of the theme's styles (see the user guide). Run by
             multimux.conf, after the theme.
   pick      Fuzzy-pick a terminal and switch to its pane (or open one).
+            In the picker, ctrl-r marks the highlighted terminal's finished
+            turn as looked at, and alt-r every done one. With --lines, just
+            print the picker's lines.
   new       Start a new hc shell in a new window: on the machine and in the
             folder of the active pane's terminal, or with --on in the home
             folder of <machine>. --pick-machine fuzzy-picks one from
@@ -48,7 +51,9 @@ Commands:
             shell like \`attach --like\`; any other new pane, one on this
             machine in its own folder. A pane started with a command of its
             own (new-window htop) stays as it is.
-  seen      Mark the active pane's finished turn as looked at.
+  seen      Mark the active pane's finished turn as looked at. With
+            --terminal, the turn of the terminal at <address> instead,
+            wherever it is; with --all-done, that of every done terminal.
   unread    Mark it as not looked at.
   machine   Add a machine to hc (\`hc machine add\`), or set its label: a
             short name for its tabs, like an emoji or a number. Labels are
@@ -152,32 +157,43 @@ update_json() {
   mv "$tmp" "$state/$file"
 }
 
+# The jq definitions that decide each terminal's status, run over one of
+# `hc ls --json`'s terminals with seen.json as $seen. The status is empty for terminals that don't report one (shells,
+# editors). An agent program that hasn't reported one yet shows as blocked:
+# agents report through hooks, and Claude Code runs none until you answer its
+# prompt to trust the folder.
+#
+# shellcheck disable=SC2016 # $seen is a jq variable
+status_defs='
+  # Agent programs, by the name hc gives a terminal that has reported no
+  # status: its foreground program (claude, zsh, nvim).
+  def agent_program:
+    .agent | IN("claude", "codex", "pi", "gemini", "opencode", "amp", "cursor-agent", "droid");
+  # Whether a done turn has been looked at decides what it shows as:
+  #   done, turn 12, seen at turn 12 -> idle
+  #   done, turn 13, seen at turn 12 -> done
+  #   any status, seen "unread"      -> done (until it is looked at again)
+  def status:
+    if .status == null and .state == "live" and agent_program then "blocked"
+    elif .status != null and $seen[.address] == "unread" then "done"
+    elif .status == "done" and (.turn // 0) <= ($seen[.address] // -1) then "idle"
+    else .status // ""
+    end;
+'
+
 # Every terminal as a row of $sep-separated fields, those that need action
 # first:
 #
 #     status, name, address, machine label
 #
-# The status is empty for terminals that don't report one (shells, editors).
-# An agent program that hasn't reported one yet shows as blocked: agents
-# report through hooks, and Claude Code runs none until you answer its
-# prompt to trust the folder. The name is the terminal's own, else its
-# program's: box1/t1 running claude -> claude.
+# The status is as status_defs decides. The name is the terminal's own, else
+# its program's: box1/t1 running claude -> claude.
 rows() {
-  hc ls --json | jq --raw-output --argjson seen "$(read_json seen.json)" --argjson labels "$(read_json labels.json)" '
-    # Agent programs, by the name hc gives a terminal that has reported no
-    # status: its foreground program (claude, zsh, nvim).
-    def agent_program:
-      .agent | IN("claude", "codex", "pi", "gemini", "opencode", "amp", "cursor-agent", "droid");
-    # Whether a done turn has been looked at decides what it shows as:
-    #   done, turn 12, seen at turn 12 -> idle
-    #   done, turn 13, seen at turn 12 -> done
-    #   any status, seen "unread"      -> done (until it is looked at again)
-    def status:
-      if .status == null and .state == "live" and agent_program then "blocked"
-      elif .status != null and $seen[.address] == "unread" then "done"
-      elif .status == "done" and (.turn // 0) <= ($seen[.address] // -1) then "idle"
-      else .status // ""
-      end;
+  local ls seen
+  ls=$(hc ls --json) || return
+  seen=$(read_json seen.json)
+  jq --raw-output --argjson seen "$seen" \
+    --argjson labels "$(read_json labels.json)" --arg sep "$sep" "$status_defs"'
     # box1/t3 -> box1; t3 -> ""
     def machine:
       .address | if contains("/") then split("/")[0] else "" end;
@@ -189,7 +205,7 @@ rows() {
     | .[]
     | [status, ([.name, .agent, .address] | map(select(. != null and . != "")) | first),
        .address, $labels[machine] // ""]
-    | join($sep)' --arg sep "$sep"
+    | join($sep)' <<< "$ls"
 }
 
 # Only the two red statuses have a glyph, to tell them apart. The others go
@@ -1118,7 +1134,8 @@ pick_lines() {
 }
 
 pick() {
-  local picked addr
+  local picked addr me
+  me=$(printf '%q' "$self")
   # fzf shows the popup at once and fills it in as pick_lines prints, so
   # nothing waits for the slowest machine to answer before the popup opens.
   # Only fzf's status counts: a pick made while pick_lines is still printing
@@ -1126,7 +1143,10 @@ pick() {
   picked=$(
     set +o pipefail
     pick_lines |
-      fzf --ansi --delimiter='\t' --with-nth=2 --header-lines=1 --no-sort --reverse --prompt='agent> '
+      fzf --ansi --delimiter='\t' --with-nth=2 --header-lines=1 --no-sort --reverse --prompt='agent> ' \
+        --header='ctrl-r: mark read   alt-r: mark every done one read' \
+        --bind="ctrl-r:execute-silent($me seen --terminal {1})+reload($me pick --lines)" \
+        --bind="alt-r:execute-silent($me seen --all-done)+reload($me pick --lines)"
   ) || exit 0
   # "<address>\t<columns>" -> "<address>"
   addr=${picked%%$'\t'*}
@@ -1220,11 +1240,12 @@ align_labels() {
 
 # Mark the finished turn of the active pane's terminal as looked at. With a
 # pane, mark that pane's instead, but only when it's in view: the active pane
-# of its session's active window, in a session that a client shows.
+# of its session's active window, in a session that a client shows. The focus
+# hooks run this.
 #
 #   seen [<pane>]
 seen() {
-  local pane=${1:-} addr turn
+  local pane=${1:-} addr
   if [[ -z $pane ]]; then
     addr=$(active_address)
   elif [[ $(tmux display-message -p -t "$pane" '#{pane_active}#{window_active}#{?session_attached,1,0}') == 111 ]]; then
@@ -1235,11 +1256,31 @@ seen() {
   if [[ -z $addr ]]; then
     return
   fi
+  mark_seen "$addr"
+  status_once
+}
+
+# Mark the finished turn of the terminal at an address as looked at, in view
+# or not.
+#
+#   mark_seen <address>
+mark_seen() {
+  local addr=$1 turn
   # Nothing to mark while its machine can't be reached.
   turn=$(hc get "$addr" 2> /dev/null | jq --raw-output '.turn // 0') || return 0
   # shellcheck disable=SC2016 # $addr and $turn are jq variables
   update_json seen.json '.[$addr] = $turn' --arg addr "$addr" --argjson turn "$turn"
-  status_once
+}
+
+# Mark the finished turn of every terminal that shows as done as looked at,
+# from one `hc ls`.
+mark_all_done_seen() {
+  local ls marked
+  ls=$(hc ls --json) || return 0
+  marked=$(jq --compact-output --argjson seen "$(read_json seen.json)" "$status_defs"'
+    [.terminals[] | select(status == "done") | {(.address): (.turn // 0)}] | add // {}' <<< "$ls")
+  # shellcheck disable=SC2016 # $marked is a jq variable
+  update_json seen.json '. + $marked' --argjson marked "$marked"
 }
 
 unread() {
@@ -1350,7 +1391,14 @@ case ${1:-open} in
     style
     ;;
   pick)
-    pick
+    if [[ $# -eq 1 ]]; then
+      pick
+    elif [[ $# -eq 2 && $2 == --lines ]]; then
+      pick_lines
+    else
+      usage >&2
+      exit 1
+    fi
     ;;
   new)
     shift
@@ -1367,7 +1415,20 @@ case ${1:-open} in
     adopt "$2" "${3:-}"
     ;;
   seen)
-    seen
+    if [[ $# -eq 1 ]]; then
+      seen
+    elif [[ $# -eq 3 && $2 == --terminal ]]; then
+      mark_seen "$3"
+    elif [[ $# -eq 2 && $2 == --all-done ]]; then
+      mark_all_done_seen
+    else
+      usage >&2
+      exit 1
+    fi
+    # Outside tmux there's no status line to redraw.
+    if [[ $# -gt 1 && -n ${TMUX:-} ]]; then
+      status_once
+    fi
     ;;
   unread)
     unread

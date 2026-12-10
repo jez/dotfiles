@@ -55,13 +55,15 @@ The session is called `multimux`. Plain `tmux` invocations remain separate: only
 
 multimux binds no keys of its own. These are the commands to bind, with the keys `tmux/keys.conf` suggests:
 
-| Command                          | What it does                                                                     | Suggested key |
-|----------------------------------|----------------------------------------------------------------------------------|---------------|
-| `multimux pick`                  | Pick an agent (status, box, title) and jump to it, or open it                    | `prefix a`    |
-| `multimux new --pick-machine`    | Pick a machine and open a shell window there, in its home folder                 | `prefix N`    |
-| `multimux new`                   | New shell window on this pane's machine and folder (the laptop outside hc panes) | `prefix C`    |
-| `multimux unread`                | Mark the focused agent's turn unread                                             | `prefix u`    |
-| `multimux machine add`, `label`  | Add a machine to hc, or set the label its tabs show                              |               |
+| Command                         | What it does                                                                     | Suggested key          |
+|---------------------------------|----------------------------------------------------------------------------------|------------------------|
+| `multimux pick`                 | Pick an agent (status, box, title) and jump to it, or open it                    | `prefix a`             |
+| `multimux new --pick-machine`   | Pick a machine and open a shell window there, in its home folder                 | `prefix N`             |
+| `multimux new`                  | New shell window on this pane's machine and folder (the laptop outside hc panes) | `prefix C`             |
+| `multimux unread`               | Mark the focused agent's turn unread                                             | `prefix u`             |
+| `multimux seen --terminal <t>`  | Mark terminal `<t>`'s finished turn read (like `box1/t3`), without focusing it   | `ctrl-r` in the picker |
+| `multimux seen --all-done`      | Mark every done agent's finished turn read                                       | `alt-r` in the picker  |
+| `multimux machine add`, `label` | Add a machine to hc, or set the label its tabs show                              |                        |
 
 Run `pick` and `new --pick-machine` in a popup (`display-popup -E`), since they need a terminal for fzf. `prefix C` replaces tmux's customize-mode; the other keys are unbound in plain tmux.
 
@@ -104,7 +106,7 @@ A coordinator, any agent named `*-coord` (like agentwork's `aw-coord`), always c
 
 Tabs that show hc terminals are named after them: the machine's label (from `multimux machine label`), the mark of the window's most urgent status (if it has one), then each terminal's agent or program, like `🍞 ● claude, zsh`. The tab number takes that status's color, so tabs that need you stand out.
 
-A done agent turns idle once you focus its pane. `multimux unread` (prefix u) marks the focused one unread again.
+A done agent turns idle once you focus its pane. `multimux unread` (prefix u) marks the focused one unread again. In the agent picker (prefix a), ctrl-r marks the highlighted agent's turn read without going to it, and alt-r marks every done agent's.
 
 ### The status line's look
 
